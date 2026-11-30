@@ -22,6 +22,7 @@ export class NativeAgentService {
       await new Promise((resolve) => setTimeout(resolve, ms))
       return { note: mt('native.waited', { ms }) }
     }
+    const notReady = mt('native.not_ready').replace(/'/g, "''")
     if (input.action === 'click') {
       const flags = input.button === 'right' ? '0x0018' : input.button === 'middle' ? '0x0020' : '0x0006'
       const count = input.double ? 2 : 1
@@ -30,7 +31,7 @@ export class NativeAgentService {
       await this.script(pid, `
 ${windowApi()}
 $h = (Get-Process -Id ${pid}).MainWindowHandle
-if ($h -eq 0) { throw mt('native.not_ready') }
+if ($h -eq 0) { throw '${notReady}' }
 $r = New-Object Win32+RECT
 [Win32]::GetWindowRect($h, [ref]$r) | Out-Null
 $winW = $r.Right - $r.Left
@@ -49,7 +50,7 @@ $winH = $r.Bottom - $r.Top
       await this.script(pid, `
 ${windowApi()}
 $h = (Get-Process -Id ${pid}).MainWindowHandle
-if ($h -eq 0) { throw mt('native.not_ready') }
+if ($h -eq 0) { throw '${notReady}' }
 $r = New-Object Win32+RECT
 [Win32]::GetWindowRect($h, [ref]$r) | Out-Null
 $winW = $r.Right - $r.Left
@@ -64,8 +65,9 @@ ${move}
       const keys = sendKeys(input.keys)
       await this.script(pid, `
 Add-Type -AssemblyName System.Windows.Forms
+${windowApi()}
 $h = (Get-Process -Id ${pid}).MainWindowHandle
-if ($h -eq 0) { throw mt('native.not_ready') }
+if ($h -eq 0) { throw '${notReady}' }
 [Win32]::SetForegroundWindow($h) | Out-Null
 Start-Sleep -Milliseconds 100
 [System.Windows.Forms.SendKeys]::SendWait('${keys}')
@@ -75,8 +77,9 @@ Start-Sleep -Milliseconds 100
     const text = Buffer.from(input.text, 'utf8').toString('base64')
     await this.script(pid, `
 Add-Type -AssemblyName System.Windows.Forms
+${windowApi()}
 $h = (Get-Process -Id ${pid}).MainWindowHandle
-if ($h -eq 0) { throw mt('native.not_ready') }
+if ($h -eq 0) { throw '${notReady}' }
 [Win32]::SetForegroundWindow($h) | Out-Null
 $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${text}'))
 Set-Clipboard -Value $text
@@ -90,16 +93,18 @@ Start-Sleep -Milliseconds 100
     const dir = join(app.getPath('userData'), 'screenshots')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `native-${pid}-${Date.now()}.png`)
+    const notReady = mt('native.not_ready').replace(/'/g, "''")
+    const badSize = mt('native.bad_size').replace(/'/g, "''")
     await this.script(pid, `
 Add-Type -AssemblyName System.Drawing
 ${windowApi()}
 $h = (Get-Process -Id ${pid}).MainWindowHandle
-if ($h -eq 0) { throw mt('native.not_ready') }
+if ($h -eq 0) { throw '${notReady}' }
 $r = New-Object Win32+RECT
 [Win32]::GetWindowRect($h, [ref]$r) | Out-Null
 $w = $r.Right - $r.Left
 $height = $r.Bottom - $r.Top
-if ($w -le 0 -or $height -le 0) { throw mt('native.bad_size') }
+if ($w -le 0 -or $height -le 0) { throw '${badSize}' }
 $bmp = New-Object System.Drawing.Bitmap $w, $height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $hdc = $g.GetHdc()

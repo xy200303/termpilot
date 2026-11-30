@@ -58,7 +58,7 @@ export class SshPool {
           }
         })
       })
-      client.once('error', (error) => {
+      client.on('error', (error) => {
         fail(error instanceof Error ? error : new Error(String(error)))
       })
       try {
@@ -105,7 +105,8 @@ export class SshPool {
       settled = true
       resolveReady()
     })
-    client.once('error', (error) => {
+    client.on('error', (error) => {
+      if (this.slots.get(session.id) === slot) this.slots.delete(session.id)
       fail(error instanceof Error ? error : new Error(String(error)))
     })
     client.on('close', () => {

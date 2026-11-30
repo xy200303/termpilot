@@ -11,19 +11,27 @@ import type { SerialPortInfo } from '../../../shared/types'
  * 加载失败时其余协议不受影响，只有串口功能报友好错误。
  */
 let serialport: typeof import('serialport') | null = null
+let serialportLoaded = false
 let serialportLoadError: string | null = null
-try {
-  const req = createRequire(join(__dirname, 'require-shim.js'))
-  serialport = req('serialport') as typeof import('serialport')
-} catch (e) {
-  serialportLoadError = e instanceof Error ? e.message : String(e)
-  console.error(mt('serial.load_failed'), serialportLoadError)
+
+function loadSerialport(): typeof import('serialport') | null {
+  if (serialportLoaded) return serialport
+  serialportLoaded = true
+  try {
+    const req = createRequire(join(__dirname, 'require-shim.js'))
+    serialport = req('serialport') as typeof import('serialport')
+  } catch (e) {
+    serialportLoadError = e instanceof Error ? e.message : String(e)
+    console.error(mt('serial.load_failed'), serialportLoadError)
+  }
+  return serialport
 }
 
 /** 本机可用串口，给 GUI 连接表单和 MCP 的 serial_list 探路用。 */
 export async function listSerialPorts(): Promise<SerialPortInfo[]> {
-  if (!serialport) throw new Error(mt('serial.unavailable', { reason: serialportLoadError ?? mt('serial.not_installed') }))
-  const ports = await serialport.SerialPort.list()
+  const sp = loadSerialport()
+  if (!sp) throw new Error(mt('serial.unavailable', { reason: serialportLoadError ?? mt('serial.not_installed') }))
+  const ports = await sp.SerialPort.list()
   const listed = ports.map((port) => ({
     path: port.path,
     manufacturer: port.manufacturer || undefined,
@@ -79,13 +87,14 @@ export class SerialTransport implements ByteTransport {
   constructor(private options: SerialOptions) {}
 
   dial(): Promise<void> {
-    if (!serialport) return Promise.reject(new Error(mt('serial.unavailable', { reason: serialportLoadError ?? mt('serial.not_installed') })))
+    const sp = loadSerialport()
+    if (!sp) return Promise.reject(new Error(mt('serial.unavailable', { reason: serialportLoadError ?? mt('serial.not_installed') })))
     const path = this.options.path.trim()
     if (!path) return Promise.reject(new Error(mt('serial.need_path')))
     return new Promise((resolve, reject) => {
       const dataBits = this.options.dataBits
       const stopBits = this.options.stopBits
-      const port = openPort(serialport!, path, {
+      const port = openPort(sp, path, {
         baudRate: this.options.baudRate ?? SERIAL_DEFAULTS.baudRate,
         dataBits: dataBits === 5 || dataBits === 6 || dataBits === 7 || dataBits === 8 ? dataBits : SERIAL_DEFAULTS.dataBits,
         stopBits: stopBits === 1 || stopBits === 2 ? stopBits : SERIAL_DEFAULTS.stopBits,

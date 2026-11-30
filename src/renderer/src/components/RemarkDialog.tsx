@@ -69,9 +69,10 @@ function RemarkForm(props: {
         autoFocus
         value={value}
         placeholder={props.placeholder}
+        onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault()
             save()
           }

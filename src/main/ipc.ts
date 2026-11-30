@@ -27,6 +27,8 @@ import type { TerminalService } from './services/TerminalService'
 import type { ReverseListenerService } from './services/ReverseListenerService'
 import type { McpService } from './services/McpService'
 import type { SftpService } from './services/SftpService'
+import type { ExecService } from './services/ExecService'
+import type { SshPool } from './services/SshPool'
 import type { DesktopService } from './services/desktop/DesktopService'
 import type { DesktopAgentService } from './services/desktop/DesktopAgentService'
 import type { DesktopAgentInput, DesktopAgentReply } from '../shared/desktop-agent'
@@ -50,6 +52,8 @@ export function registerIpc(
   terminal: TerminalService,
   reverse: ReverseListenerService,
   sftp: SftpService,
+  exec: ExecService,
+  sshPool: SshPool,
   mcp: McpService,
   desktop: DesktopService,
   desktopAgent: DesktopAgentService
@@ -59,13 +63,32 @@ export function registerIpc(
 
   ipcMain.handle(IPC.sessionCreate, (_e, input: SessionInput) => storage.create(input))
 
-  ipcMain.handle(IPC.sessionUpdate, (_e, id: string, patch: SessionInput) =>
-    storage.update(id, patch)
-  )
+  ipcMain.handle(IPC.sessionUpdate, (_e, id: string, patch: SessionInput) => {
+    const prev = storage.list().find((item) => item.id === id)
+    const updated = storage.update(id, patch)
+    if (
+      prev &&
+      (prev.host !== patch.host ||
+        prev.port !== patch.port ||
+        prev.username !== patch.username ||
+        prev.authType !== patch.authType ||
+        prev.keyPath !== patch.keyPath ||
+        patch.secret !== undefined ||
+        prev.jumpHost !== (patch.jumpHost ?? '') ||
+        prev.sftpMode !== patch.sftpMode)
+    ) {
+      sftp.close(id)
+      exec.close(id)
+    }
+    return updated
+  })
 
   ipcMain.handle(IPC.sessionDelete, (_e, id: string) => {
     reverse.stop(id)
     sftp.close(id)
+    exec.close(id)
+    desktop.closeSession(id)
+    sshPool.drop(id)
     return storage.delete(id)
   })
 

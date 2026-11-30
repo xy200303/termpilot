@@ -17,13 +17,20 @@ import { ownedChannel, ptyChannel, sshChannel, TransportPool, transportChannel, 
  * 仅本地终端报友好错误，不至于拖垮整个主进程。
  */
 let pty: typeof import('node-pty') | null = null
+let ptyLoaded = false
 let ptyLoadError: string | null = null
-try {
-  const req = createRequire(join(__dirname, 'require-shim.js'))
-  pty = req('node-pty') as typeof import('node-pty')
-} catch (e) {
-  ptyLoadError = e instanceof Error ? e.message : String(e)
-  console.error(mt('term.pty_load_failed'), ptyLoadError)
+
+function loadPty(): typeof import('node-pty') | null {
+  if (ptyLoaded) return pty
+  ptyLoaded = true
+  try {
+    const req = createRequire(join(__dirname, 'require-shim.js'))
+    pty = req('node-pty') as typeof import('node-pty')
+  } catch (e) {
+    ptyLoadError = e instanceof Error ? e.message : String(e)
+    console.error(mt('term.pty_load_failed'), ptyLoadError)
+  }
+  return pty
 }
 
 interface TermEntry {
@@ -374,17 +381,23 @@ export class TerminalService {
   /** 转发已经通了。shell 开在这条会话上，不再向跳板要一次连接。 */
   private bindShared(entry: TermEntry, hold: SshHold, opts: TermCreateOptions, gen: number, retried: boolean): void {
     const sessionId = entry.sessionId
-    entry.release = hold.release
-    hold.client.on('error', (err) => {
+    const onError = (err: Error) => {
       if (!this.alive(entry, gen)) return
       this.releaseLive(entry)
       this.sendStatus(opts.termId, sessionId, 'error', err.message)
-    })
-    hold.client.on('close', () => {
+    }
+    const onClose = () => {
       if (!this.alive(entry, gen)) return
       this.releaseLive(entry)
       this.sendStatus(opts.termId, sessionId, 'disconnected')
-    })
+    }
+    hold.client.on('error', onError)
+    hold.client.on('close', onClose)
+    entry.release = () => {
+      hold.client.removeListener('error', onError)
+      hold.client.removeListener('close', onClose)
+      hold.release()
+    }
     hold.client.shell({ term: 'xterm-256color', cols: opts.cols, rows: opts.rows }, (err, stream) => {
       if (!this.alive(entry, gen)) return
       if (err || !stream) {
@@ -547,7 +560,8 @@ export class TerminalService {
   // -------------------------------------------------------------- local
 
   private createLocal(opts: TermCreateOptions): void {
-    if (!pty) {
+    const nodePty = loadPty()
+    if (!nodePty) {
       this.sendStatus(
         opts.termId,
         null,
@@ -574,7 +588,7 @@ export class TerminalService {
     }
 
     try {
-      const proc = pty.spawn(shell, [], {
+      const proc = nodePty.spawn(shell, [], {
         name: 'xterm-256color',
         cols: opts.cols,
         rows: opts.rows,

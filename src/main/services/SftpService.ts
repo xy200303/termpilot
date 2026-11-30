@@ -313,14 +313,29 @@ export class SftpService {
     return this.openHold(sessionId).then(
       (hold) =>
         new Promise((resolve, reject) => {
-          const finish = armSftp(hold, resolve, reject)
-          hold.client.on('close', () => {
+          const onClose = () => {
             const pending = this.conns.get(sessionId)
             void pending?.then((conn) => {
               if (conn.client === hold.client) this.conns.delete(sessionId)
             })
             if (finish.settled) hold.release()
-          })
+          }
+          const finish = armSftp(
+            hold,
+            (conn) =>
+              resolve({
+                ...conn,
+                release: () => {
+                  hold.client.removeListener('close', onClose)
+                  conn.release()
+                }
+              }),
+            (err) => {
+              hold.client.removeListener('close', onClose)
+              reject(err)
+            }
+          )
+          hold.client.on('close', onClose)
         })
     )
   }
@@ -358,7 +373,18 @@ function armSftp(
       reject(err ?? new Error(mt('sftp.open_failed')))
       return
     }
-    resolve({ client: hold.client, sftp, release: hold.release })
+    resolve({
+      client: hold.client,
+      sftp,
+      release: () => {
+        try {
+          sftp.end()
+        } catch {
+          /* 子系统已关闭 */
+        }
+        hold.release()
+      }
+    })
   })
   return state
 }

@@ -39,16 +39,39 @@ export class ExecService {
     if (!session) throw new Error(mt('exec.connection_deleted'))
     const pending = this.sshPool.acquire(session, this.storage.getSecret(sessionId), this.storage.getJumpSecret(sessionId))
     this.conns.set(sessionId, pending)
-    // 底层会话断开时主动丢掉缓存，下次 exec 重新拨号。
-    // 否则缓存里一直留着死会话，之后每次 exec 都秒报 ssh2 的 Not connected
+    // 底层会话断开时主动丢掉缓存并归还池引用，下次 exec 重新拨号。
     pending
       .then((h) => {
+        if (this.conns.get(sessionId) !== pending) {
+          h.release()
+          return
+        }
         h.client.once('close', () => {
-          if (this.conns.get(sessionId) === pending) this.conns.delete(sessionId)
+          if (this.conns.get(sessionId) === pending) {
+            this.conns.delete(sessionId)
+            h.release()
+          }
         })
       })
-      .catch(() => this.conns.delete(sessionId))
+      .catch(() => {
+        if (this.conns.get(sessionId) === pending) this.conns.delete(sessionId)
+      })
     return pending
+  }
+
+  /** 释放某条连接持有的共享 SSH 引用（删除、修改连接参数或主动断开时调用）。 */
+  close(sessionId: string): void {
+    const pending = this.conns.get(sessionId)
+    if (!pending) return
+    this.conns.delete(sessionId)
+    void pending.then((h) => h.release()).catch(() => undefined)
+  }
+
+  /** 退出应用时释放全部缓存引用。 */
+  disposeAll(): void {
+    for (const sessionId of [...this.conns.keys()]) {
+      this.close(sessionId)
+    }
   }
 
   async exec(

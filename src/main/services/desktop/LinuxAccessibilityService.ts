@@ -22,7 +22,23 @@ export class LinuxAccessibilityService {
       throw new Error(mt('a11y.no_ssh', { host: session.host }))
     }
     const display = Math.max(0, (session.port || 5900) - 5900)
-    const payload = Buffer.from(JSON.stringify({ operation, path: path ?? '', action: action ?? '' }), 'utf8').toString('base64')
+    const payload = Buffer.from(
+      JSON.stringify({
+        operation,
+        path: path ?? '',
+        action: action ?? '',
+        msg: {
+          busUnavailable: mt('a11y.bus_unavailable'),
+          pathPrefix: mt('a11y.path_prefix'),
+          actionDone: mt('a11y.action_done'),
+          notClickable: mt('a11y.not_clickable'),
+          clickedCenter: mt('a11y.clicked_center'),
+          clickFailed: mt('a11y.click_failed'),
+          errOperation: mt('a11y.err_operation')
+        }
+      }),
+      'utf8'
+    ).toString('base64')
     const script = Buffer.from(PYTHON.replace('__PAYLOAD__', payload), 'utf8').toString('base64')
     const command = `DISPLAY=:${display} NO_AT_BRIDGE=0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus python3 -c "import base64;exec(base64.b64decode('${script}'))"`
     const run = await this.exec.exec(ssh.id, { command, timeoutMs: 25_000, maxBytes: 80_000 })
@@ -44,6 +60,7 @@ import sys
 import dbus
 
 REQ = json.loads(base64.b64decode('__PAYLOAD__').decode('utf-8'))
+MSG = REQ.get('msg', {})
 ACCESSIBLE = 'org.a11y.atspi.Accessible'
 ACTION = 'org.a11y.atspi.Action'
 COMPONENT = 'org.a11y.atspi.Component'
@@ -58,7 +75,7 @@ try:
     registry = bus.get_object('org.a11y.atspi.Registry', '/org/a11y/atspi/registry')
     root_ref = registry.getDesktop(0, dbus_interface=REGISTRY)
 except Exception as error:
-    print(mt('a11y.bus_unavailable') + str(error), file=sys.stderr)
+    print(MSG.get('busUnavailable', 'AT-SPI unavailable: ') + str(error), file=sys.stderr)
     sys.exit(2)
 
 def proxy(reference):
@@ -123,7 +140,7 @@ def extents(obj):
 def resolve(path):
     parts = path.split('/')
     if not parts or parts[0] != '0':
-        raise ValueError(mt('a11y.path_prefix'))
+        raise ValueError(MSG.get('pathPrefix', 'Path must start with 0'))
     obj = proxy(root_ref)
     for part in parts[1:]:
         obj = child(obj, int(part))
@@ -160,20 +177,20 @@ if REQ['operation'] == 'click':
         if selected:
             index = available.index(selected)
             target.DoAction(index, dbus_interface=ACTION)
-            print(json.dumps({'note': mt('a11y.action_done') + ' ' + selected, 'path': REQ['path'], 'name': name(target)}, ensure_ascii=False))
+            print(json.dumps({'note': MSG.get('actionDone', 'Done') + ' ' + selected, 'path': REQ['path'], 'name': name(target)}, ensure_ascii=False))
             sys.exit(0)
         box = extents(target)
         if not box or box[2] <= 0 or box[3] <= 0:
-            raise ValueError(mt('a11y.not_clickable'))
+            raise ValueError(MSG.get('notClickable', 'Not clickable'))
         x = box[0] + box[2] // 2
         y = box[1] + box[3] // 2
         registry.GenerateMouseEvent(x, y, 'b1c', dbus_interface=REGISTRY)
-        print(json.dumps({'note': mt('a11y.clicked_center'), 'path': REQ['path'], 'x': x, 'y': y, 'name': name(target)}, ensure_ascii=False))
+        print(json.dumps({'note': MSG.get('clickedCenter', 'Clicked center'), 'path': REQ['path'], 'x': x, 'y': y, 'name': name(target)}, ensure_ascii=False))
         sys.exit(0)
     except Exception as error:
-        print(mt('a11y.click_failed') + str(error), file=sys.stderr)
+        print(MSG.get('clickFailed', 'Click failed: ') + str(error), file=sys.stderr)
         sys.exit(3)
 
-print(mt('a11y.err_operation'), file=sys.stderr)
+print(MSG.get('errOperation', 'Invalid operation'), file=sys.stderr)
 sys.exit(4)
 `

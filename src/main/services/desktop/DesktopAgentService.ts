@@ -41,8 +41,8 @@ export class DesktopAgentService {
       const result = await this.nativeAgent.run(pid, action)
       if (!result.file) return result.note
       const done = await decorate(this.sender(), result.file, grid, region)
-      if (done.width > 0 && done.height > 0) this.lastShot.set(viewId, { width: done.width, height: done.height })
-      return `${result.note}${done.suffix}\n${result.file}`
+      const shotId = this.rememberShot(viewId, done.width, done.height)
+      return `${result.note}${done.suffix}${shotId ? ` [${shotId}]` : ''}\n${result.file}`
     }
 
     const label = protocol.toUpperCase()
@@ -71,9 +71,9 @@ export class DesktopAgentService {
       writeFileSync(file, Buffer.from(reply.png))
       pruneScreenshots()
       const done = await decorate(this.sender(), file, grid, region)
-      if (done.width > 0 && done.height > 0) this.lastShot.set(viewId, { width: done.width, height: done.height })
+      const shotId = this.rememberShot(viewId, done.width, done.height)
       const note = reply.note ?? mt('desktop.captured', { label })
-      return `${note}${done.suffix}\n${file}`
+      return `${note}${done.suffix}${shotId ? ` [${shotId}]` : ''}\n${file}`
     }
     return reply.note ?? mt('desktop.done')
   }

@@ -165,22 +165,6 @@ function createWindow(storage: StorageService): void {
   })
   mainWindow = win
 
-  // 终端服务依赖窗口的 webContents 做数据推送，窗口创建后再初始化
-  const sender = () =>
-    mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
-  const sshPool = new SshPool()
-  terminal = new TerminalService(storage, sender, sshPool)
-  reverse = new ReverseListenerService(terminal, sender)
-  sftp = new SftpService(storage, sender, sshPool)
-  exec2 = new ExecService(storage, sshPool)
-  desktop = new DesktopService(storage, sender)
-  const desktopAgent = new DesktopAgentService(desktop, sender)
-  mcp = new McpService(storage, terminal, sftp, exec2, reverse, sender, desktop, desktopAgent)
-  registerIpc(storage, terminal, reverse, sftp, mcp, desktop, desktopAgent)
-  void mcp.apply(storage.getMcpSettings()).catch((error) => {
-    console.error('[TermPilot] MCP start failed:', error)
-  })
-
   recoverBlankWindow(win)
 
   // 外部链接一律交给系统浏览器，不在应用内打开
@@ -194,6 +178,23 @@ function createWindow(storage: StorageService): void {
   } else {
     win.loadFile(join(__dirname, '../renderer/index.html'))
   }
+}
+
+function initServices(sessions: StorageService): void {
+  const sender = () =>
+    mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
+  const sshPool = new SshPool()
+  terminal = new TerminalService(sessions, sender, sshPool)
+  reverse = new ReverseListenerService(terminal, sender)
+  sftp = new SftpService(sessions, sender, sshPool)
+  exec2 = new ExecService(sessions, sshPool)
+  desktop = new DesktopService(sessions, sender)
+  const desktopAgent = new DesktopAgentService(desktop, sender)
+  mcp = new McpService(sessions, terminal, sftp, exec2, reverse, sender, desktop, desktopAgent)
+  registerIpc(sessions, terminal, reverse, sftp, exec2, sshPool, mcp, desktop, desktopAgent)
+  void mcp.apply(sessions.getMcpSettings()).catch((error) => {
+    console.error('[TermPilot] MCP start failed:', error)
+  })
 }
 
 const single = app.requestSingleInstanceLock()
@@ -219,6 +220,7 @@ if (!single) {
     setMainLocale(resolveUiLocale(sessions.getAppearance().language, app.getLocale()))
     sessions.setLaunch(process.execPath, app.isPackaged ? [] : [app.getAppPath()])
     void clearCachesOnVersionChange()
+    initServices(sessions)
     createWindow(sessions)
     /* 装 CLI 要复制二进制、Windows 上还要写 PATH，不挡首屏 */
     setImmediate(() => {
@@ -240,6 +242,7 @@ app.on('window-all-closed', () => {
   terminal?.disposeAll()
   reverse?.disposeAll()
   sftp?.disposeAll()
+  exec2?.disposeAll()
   desktop?.dispose()
   if (process.platform !== 'darwin') app.quit()
 })
@@ -252,6 +255,7 @@ app.on('before-quit', (event) => {
   terminal?.disposeAll()
   reverse?.disposeAll()
   sftp?.disposeAll()
+  exec2?.disposeAll()
   desktop?.dispose()
   void (mcp?.stop() ?? Promise.resolve()).finally(() => {
     storage?.close()
