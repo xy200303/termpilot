@@ -6,12 +6,17 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   main: {
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         external: ['node:sqlite']
       }
     }
   },
-  preload: {},
+  preload: {
+    build: {
+      minify: 'esbuild'
+    }
+  },
   renderer: {
     resolve: {
       alias: {
@@ -19,8 +24,10 @@ export default defineConfig({
       }
     },
     build: {
-      // 生产包默认不压缩，11 MB 的首屏脚本会拖慢启动
-      minify: 'esbuild'
+      minify: 'esbuild',
+      modulePreload: {
+        polyfill: false
+      }
     },
     plugins: [react(), tailwindcss()]
   }

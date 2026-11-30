@@ -1,6 +1,7 @@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import type { DesktopOptions, SessionInput } from '../../../shared/types'
 import type { DesktopProtocol } from '../../../shared/protocol'
 import { Field } from './SessionForm'
@@ -9,6 +10,7 @@ import { useT } from '../i18n'
 export function DesktopFields(props: {
   protocol: DesktopProtocol
   form: SessionInput
+  hasSecret?: boolean
   set: <K extends keyof SessionInput>(key: K, value: SessionInput[K]) => void
 }) {
   const t = useT()
@@ -31,14 +33,36 @@ export function DesktopFields(props: {
           />
         </Field>
       </div>
-      <Field label={protocol === 'rdp' ? t('desktop.username') : t('desktop.vnc_password')}>
-        <Input
-          type={protocol === 'rdp' ? 'text' : 'password'}
-          value={protocol === 'rdp' ? form.username : (form.secret ?? '')}
-          placeholder={protocol === 'rdp' ? t('desktop.account_name_freerdp_asks_for_the_password') : t('desktop.leave_empty_if_there_is_no_password')}
-          onChange={(e) => set(protocol === 'rdp' ? 'username' : 'secret', e.target.value)}
-        />
-      </Field>
+      {protocol === 'rdp' ? (
+        <div className={options.nativeClient ? '' : 'grid grid-cols-2 gap-2'}>
+          <Field label={t('desktop.username')}>
+            <Input
+              value={form.username}
+              placeholder={options.nativeClient ? t('desktop.account_name_freerdp_asks_for_the_password') : ''}
+              onChange={(e) => set('username', e.target.value)}
+            />
+          </Field>
+          {!options.nativeClient && (
+            <Field label={t('form.password')}>
+              <Input
+                type="password"
+                value={form.secret ?? ''}
+                placeholder={props.hasSecret ? t('form.leave_empty_to_keep_current') : t('desktop.leave_empty_if_there_is_no_password')}
+                onChange={(e) => set('secret', e.target.value)}
+              />
+            </Field>
+          )}
+        </div>
+      ) : (
+        <Field label={t('desktop.vnc_password')}>
+          <Input
+            type="password"
+            value={form.secret ?? ''}
+            placeholder={props.hasSecret ? t('form.leave_empty_to_keep_current') : t('desktop.leave_empty_if_there_is_no_password')}
+            onChange={(e) => set('secret', e.target.value)}
+          />
+        </Field>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <Field label={t('desktop.desktop_width_optional')}>
           <Input
@@ -73,32 +97,29 @@ export function DesktopFields(props: {
           </SelectContent>
         </Select>
       </Field>
-      <Label className="flex items-center gap-2 text-sm font-normal">
-        <input
-          type="checkbox"
+      <Label className="flex items-center justify-between gap-2 text-xs font-normal text-foreground">
+        <span>{t('desktop.share_text_clipboard_with_this_machine')}</span>
+        <Switch
           checked={options.clipboard !== false}
-          onChange={(e) => setOptions({ clipboard: e.target.checked })}
+          onCheckedChange={(checked) => setOptions({ clipboard: checked })}
         />
-        {t('desktop.share_text_clipboard_with_this_machine')}
       </Label>
       {protocol === 'vnc' && (
-        <Label className="flex items-center gap-2 text-sm font-normal">
-          <input
-            type="checkbox"
+        <Label className="flex items-center justify-between gap-2 text-xs font-normal text-foreground">
+          <span>{t('desktop.view_only_do_not_send_mouse_or_keyboard')}</span>
+          <Switch
             checked={options.viewOnly === true}
-            onChange={(e) => setOptions({ viewOnly: e.target.checked })}
+            onCheckedChange={(checked) => setOptions({ viewOnly: checked })}
           />
-          {t('desktop.view_only_do_not_send_mouse_or_keyboard')}
         </Label>
       )}
       {protocol === 'rdp' && (
-        <Label className="flex items-center gap-2 text-sm font-normal">
-          <input
-            type="checkbox"
+        <Label className="flex items-center justify-between gap-2 text-xs font-normal text-foreground">
+          <span>{t('desktop.use_the_freerdp_native_window_embedded_ironrdp_b')}</span>
+          <Switch
             checked={options.nativeClient === true}
-            onChange={(e) => setOptions({ nativeClient: e.target.checked })}
+            onCheckedChange={(checked) => setOptions({ nativeClient: checked })}
           />
-          {t('desktop.use_the_freerdp_native_window_embedded_ironrdp_b')}
         </Label>
       )}
     </>

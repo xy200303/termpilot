@@ -2,30 +2,30 @@ import { lazy, Suspense, useEffect } from 'react'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppSidebar } from './components/Sidebar'
-import { DragStrip, TabBar } from './components/TabBar'
+import { TabBar } from './components/TabBar'
 import { EditorTabBar } from './components/EditorTabBar'
 import { StatusBar } from './components/StatusBar'
-import { SessionForm } from './components/SessionForm'
-import { SettingsDialog } from './components/SettingsDialog'
 import { McpConfirmDialog } from './components/McpConfirmDialog'
 import { SftpInstallDialog } from './components/SftpInstallDialog'
 import { TerminalView } from './components/TerminalView'
-/* 桌面视图各自成块：没打开 VNC/RDP 时不必下载它们的代码 */
+import { EmptyState } from './components/EmptyState'
+import { useAppStore } from './stores/useAppStore'
+import { terminalPool } from './terminal/TerminalPool'
+import i18n, { syncLanguage } from './i18n'
+
+/* 按需懒加载低频弹窗与远程桌面/编辑器模块，降低冷启动首屏脚本解析开销 */
+const SessionForm = lazy(() => import('./components/SessionForm').then((m) => ({ default: m.SessionForm })))
+const SettingsDialog = lazy(() =>
+  import('./components/SettingsDialog').then((m) => ({ default: m.SettingsDialog }))
+)
 const VncView = lazy(() => import('./components/VncView').then((m) => ({ default: m.VncView })))
 const RdpView = lazy(() => import('./components/RdpView').then((m) => ({ default: m.RdpView })))
 const ExternalDesktopView = lazy(() =>
   import('./components/ExternalDesktopView').then((m) => ({ default: m.ExternalDesktopView }))
 )
-/* Monaco 只在第一次打开文件时下载并初始化，不参与首屏解析 */
 const RemoteEditor = lazy(() =>
   import('./components/RemoteEditor').then((m) => ({ default: m.RemoteEditor }))
 )
-import { EmptyState } from './components/EmptyState'
-import { useAppStore } from './stores/useAppStore'
-import { runCapture } from './terminal/captureView'
-import { terminalPool } from './terminal/TerminalPool'
-import { startRecording, stopRecording } from './terminal/windowRecorder'
-import i18n, { syncLanguage } from './i18n'
 
 export default function App() {
   const loadSessions = useAppStore((s) => s.loadSessions)
@@ -47,6 +47,8 @@ export default function App() {
   const remoteEditor = useAppStore((s) => s.activeEditorKey)
   const locale = useAppStore((s) => s.locale)
   const editorTabs = useAppStore((s) => s.editorTabs)
+  const editing = useAppStore((s) => s.editing)
+  const settingsOpen = useAppStore((s) => s.settingsOpen)
 
   useEffect(() => {
     document.documentElement.dataset.appReady = 'true'
@@ -56,19 +58,29 @@ export default function App() {
     syncLanguage(locale)
   }, [locale])
 
-  useEffect(() => window.api.capture.onRun((job) => void runCapture(job)), [])
+  useEffect(
+    () =>
+      window.api.capture.onRun((job) => {
+        void import('./terminal/captureView').then((m) => m.runCapture(job))
+      }),
+    []
+  )
 
   useEffect(() => {
     const offStart = window.api.record.onStart((job) => {
-      void startRecording(job).catch((error) => {
-        window.api.record.reply({
-          id: job.id,
-          phase: 'error',
-          error: error instanceof Error ? error.message : String(error)
+      void import('./terminal/windowRecorder')
+        .then((m) => m.startRecording(job))
+        .catch((error) => {
+          window.api.record.reply({
+            id: job.id,
+            phase: 'error',
+            error: error instanceof Error ? error.message : String(error)
+          })
         })
-      })
     })
-    const offStop = window.api.record.onStop(() => stopRecording())
+    const offStop = window.api.record.onStop(() => {
+      void import('./terminal/windowRecorder').then((m) => m.stopRecording())
+    })
     return () => {
       offStart()
       offStop()
@@ -122,8 +134,8 @@ export default function App() {
 
   useEffect(() => {
     void loadSessions().then(() => loadWindows())
-    loadAppearance()
-    loadMcp()
+    void loadAppearance()
+    void loadMcp()
     const themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const onTheme = () => syncSystemTheme()
     themeQuery.addEventListener('change', onTheme)
@@ -178,7 +190,6 @@ export default function App() {
       <SidebarProvider className="h-svh min-h-0">
         <AppSidebar />
         <SidebarInset className="min-h-0 overflow-hidden">
-          <DragStrip />
           <TabBar />
           {fileTabs.length > 0 && <EditorTabBar tabs={fileTabs} activeKey={currentFile?.key ?? null} />}
           <div className="flex min-h-0 flex-1 flex-col">
@@ -220,8 +231,16 @@ export default function App() {
           </div>
           <StatusBar />
         </SidebarInset>
-        <SessionForm />
-        <SettingsDialog />
+        {editing !== null && (
+          <Suspense fallback={null}>
+            <SessionForm />
+          </Suspense>
+        )}
+        {settingsOpen && (
+          <Suspense fallback={null}>
+            <SettingsDialog />
+          </Suspense>
+        )}
         <McpConfirmDialog />
         <SftpInstallDialog />
       </SidebarProvider>

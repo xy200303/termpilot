@@ -1,5 +1,4 @@
 import { Terminal, type IBufferCell, type ITheme } from '@xterm/xterm'
-import { composeTerminalRange } from './composeGl'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
@@ -26,7 +25,6 @@ interface PoolEntry {
   term: Terminal
   fit: FitAddon
   host: HTMLDivElement
-  disposeData: () => void
 }
 
 export interface TermLook {
@@ -50,6 +48,16 @@ class TerminalPool {
   private webglRetries = new Map<string, number>()
   /** 每个终端保留的历史行数，跟随外观设置 */
   private scrollback = 10000
+  /** 全局只注册一次主进程数据监听，避免多终端下每个分片跨桥分发 N 次 */
+  private dataSubscribed = false
+
+  private ensureDataSubscription(): void {
+    if (this.dataSubscribed) return
+    this.dataSubscribed = true
+    window.api.term.onData((id, data) => {
+      this.entries.get(id)?.term.write(data)
+    })
+  }
 
   setScrollback(lines: number): void {
     this.scrollback = lines
@@ -85,24 +93,26 @@ class TerminalPool {
     host.style.height = '100%'
     // clip 不是滚动容器，IME 组字触发的 scrollIntoView 不会把这个容器推开
     host.style.overflow = 'clip'
+    // 终端内部按 Ctrl+B（如 tmux 前缀、vim 翻页）不向上冒泡触发侧边栏收纳快捷键
+    host.addEventListener('keydown', (event) => {
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'b') {
+        event.stopPropagation()
+      }
+    })
     term.open(host)
     host.style.background = this.palette.background ?? ''
     bindClipboardKeys(term)
 
-
+    this.ensureDataSubscription()
 
     // 键盘/粘贴输入 → 主进程
     term.onData((d) => window.api.term.input(termId, d))
     // xterm 尺寸变化（fit 之后）→ 同步远端 PTY 窗口
     term.onResize(({ cols, rows }) => window.api.term.resize(termId, cols, rows))
 
-    // 主进程数据 → xterm
-    const disposeData = window.api.term.onData((id, data) => {
-      if (id === termId) term.write(data)
-    })
     void this.restore(term, termId)
 
-    const entry: PoolEntry = { term, fit, host, disposeData }
+    const entry: PoolEntry = { term, fit, host }
     this.entries.set(termId, entry)
     this.applyWebgl(termId, term)
     return entry
@@ -238,6 +248,7 @@ class TerminalPool {
     const term = this.entries.get(termId)?.term
     if (!term || end <= start || cellWidth < 1 || cellHeight < 1) return null
     const theme = term.options.theme ?? this.palette
+    const { composeTerminalRange } = await import('./composeGl')
     return await composeTerminalRange(term, start, end, {
       cellWidth,
       cellHeight,
@@ -316,7 +327,6 @@ class TerminalPool {
     if (!e) return
     this.savers.get(termId)?.()
     this.savers.delete(termId)
-    e.disposeData()
     this.releaseWebgl(termId)
     this.webglRetries.delete(termId)
     e.term.dispose()

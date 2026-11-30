@@ -22,6 +22,7 @@ export function VncView(props: { viewId: string; session: SessionConfig; active:
   const autoLevelRef = useRef<'quality' | 'balanced' | 'speed'>('balanced')
   const activeRef = useRef(props.active)
   const [attempt, setAttempt] = useState(0)
+  const epoch = useAppStore((s) => s.desktopEpoch[props.viewId] ?? 0)
   const desktopIme = useAppStore((s) => s.desktopIme)
   const setDesktopIme = useAppStore((s) => s.setDesktopIme)
   const ime = desktopIme[props.viewId] === true
@@ -135,7 +136,7 @@ export function VncView(props: { viewId: string; session: SessionConfig; active:
       rfbRef.current = null
       rfb?.disconnect()
     }
-  }, [props.viewId, props.session.id, attempt])
+  }, [props.viewId, props.session.id, attempt, epoch])
 
   useEffect(() => {
     const rfb = rfbRef.current
@@ -213,9 +214,11 @@ export function VncView(props: { viewId: string; session: SessionConfig; active:
             {status?.status === 'connecting' ? t('vnc.connecting_to_vnc') : error ? t('vnc.vnc_connection_failed') : t('vnc.vnc_disconnected')}
           </div>
           {status?.error && <pre className="max-w-2xl whitespace-pre-wrap text-xs text-destructive">{status.error}</pre>}
-          <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-            {t('common.reconnect')}
-          </Button>
+          {status?.status !== 'connecting' && (
+            <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
+              {t('common.reconnect')}
+            </Button>
+          )}
         </div>
       )}
     </div>

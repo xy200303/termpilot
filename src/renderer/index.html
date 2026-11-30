@@ -12,13 +12,16 @@
       html, body, #root { height: 100%; margin: 0; }
       .boot {
         display: flex; height: 100%; align-items: center; justify-content: center;
-        background: #f5f6f8; color: #667085;
-        font: 14px system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: #ffffff; color: #71717a;
+        font: 13px system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        .boot { background: #0a0a0a; color: #a1a1aa; }
       }
     </style>
   </head>
   <body>
-    <div id="root"><div class="boot">正在启动 TermPilot…</div></div>
+    <div id="root"><div class="boot">TermPilot</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

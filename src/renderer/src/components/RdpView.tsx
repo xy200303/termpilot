@@ -12,6 +12,7 @@ export function RdpView(props: { viewId: string; session: SessionConfig; active:
   const connectionRef = useRef<RdpConnection | null>(null)
   const retries = useRef(0)
   const [attempt, setAttempt] = useState(0)
+  const epoch = useAppStore((s) => s.desktopEpoch[props.viewId] ?? 0)
   const status = useAppStore((s) => s.desktopState[props.viewId])
   const desktopPerformance = useAppStore((s) => s.desktopPerformance)
   const onStatus = useAppStore((s) => s.onDesktopStatus)
@@ -102,7 +103,7 @@ export function RdpView(props: { viewId: string; session: SessionConfig; active:
       connectionRef.current = null
       connection?.shutdown()
     }
-  }, [props.viewId, props.session.id, attempt])
+  }, [props.viewId, props.session.id, attempt, epoch])
 
   const error = status?.status === 'error'
   return (
@@ -123,9 +124,11 @@ export function RdpView(props: { viewId: string; session: SessionConfig; active:
             {status?.status === 'connecting' ? t('rdp.connecting_to_rdp') : error ? t('rdp.rdp_connection_failed') : t('rdp.rdp_disconnected')}
           </div>
           {status?.error && <pre className="max-w-2xl whitespace-pre-wrap text-xs text-destructive">{status.error}</pre>}
-          <Button variant="outline" size="sm" onClick={() => { retries.current = 0; setAttempt((value) => value + 1) }}>
-            {t('common.reconnect')}
-          </Button>
+          {status?.status !== 'connecting' && (
+            <Button variant="outline" size="sm" onClick={() => { retries.current = 0; setAttempt((value) => value + 1) }}>
+              {t('common.reconnect')}
+            </Button>
+          )}
         </div>
       )}
     </div>

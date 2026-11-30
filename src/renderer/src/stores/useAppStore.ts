@@ -24,6 +24,34 @@ import i18n from '../i18n'
 import { terminalPool } from '../terminal/TerminalPool'
 import { applyAppearance, readCachedAppearance, resolveAppTheme, type ResolvedAppTheme } from '../theme/applyAppearance'
 
+const MASK_STORAGE_KEY = 'termpilot.maskHosts'
+
+function readStoredMask(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MASK_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** 隐私打码：隐藏 IPv4 前三段与域名前缀，保留末段以便本人区分机器。 */
+export function maskHost(host: string, masked: boolean): string {
+  const trimmed = host.trim()
+  if (!masked || !trimmed) return trimmed
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(trimmed)
+  if (ipv4) return `***.***.***.${ipv4[4]}`
+  if (trimmed.includes(':')) return '****:****'
+  const parts = trimmed.split('.')
+  if (parts.length >= 3) return `***.${parts.slice(-2).join('.')}`
+  if (parts.length === 2) return `***.${parts[1]}`
+  return '***'
+}
+
+export function maskInlineText(text: string, masked: boolean): string {
+  if (!masked || !text) return text
+  return text.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, '***.***.***.$4')
+}
+
 export interface EditorTab {
   key: string
   sessionId: string
@@ -43,25 +71,26 @@ interface AppState {
   sessions: SessionConfig[]
   /** 主机地址归一化后的备注，同一台机器上的连接共用 */
   hostNotes: Record<string, string>
-  sessionStatus: Record<string, SessionStatus>
   /** 每个终端（标签）的连接状态 */
   termState: Record<string, TermState>
   /** 图形桌面标签状态 */
   desktopState: Record<string, TermState>
+  /** 内嵌桌面手动重连递增序号 */
+  desktopEpoch: Record<string, number>
   tabs: Tab[]
   activeTabId: string | null
 
-  /** 侧边栏整体收纳（收成图标栏） */
-  sidebarCollapsed: boolean
+  /** 隐私模式：隐藏真实主机地址 */
+  maskHosts: boolean
   /** 界面语言，由系统 locale + 外观设置合成 */
   locale: 'zh' | 'en'
   /** 桌面性能浮层 */
   desktopPerformance: boolean
   /** 哪些桌面标签开着「中文键盘」接管 */
   desktopIme: Record<string, boolean>
-  /** 侧边栏页：连接树 / 远程文件树 */
-  sidebarPane: 'connect' | 'files'
-  /** 树节点折叠，key 为 forward / reverse / 分组名 */
+  /** 侧边栏页：连接树 / 远程文件树 / Agent 协同 */
+  sidebarPane: 'connect' | 'files' | 'agent'
+  /** 树节点折叠，key 为 folder / expand-win */
   collapsedGroups: Record<string, boolean>
   search: string
   /** 文件树跟随的会话 */
@@ -73,10 +102,10 @@ interface AppState {
   /** 反向监听运行状态 */
   listeners: Record<string, ReverseListenState>
 
-  /** 会话编辑弹窗。host 表示在这台机器下再加一条连接 */
+  /** 会话编辑弹窗。host 表示在这台机器下再加一条连接，group 表示默认归入该分组 */
   editing:
     | null
-    | { action: 'create'; mode: ConnectMode; protocol?: SessionProtocol; host?: string; port?: number }
+    | { action: 'create'; mode: ConnectMode; protocol?: SessionProtocol; host?: string; port?: number; group?: string }
     | { action: 'edit'; session: SessionConfig }
   settingsOpen: boolean
   appearance: Appearance
@@ -107,10 +136,14 @@ interface AppState {
   openSessionTab: (session: SessionConfig, fresh?: boolean) => void
   openLocalTab: () => void
   closeTab: (tabId: string) => void
+  closeOtherTabs: (keepTabId: string) => void
+  closeAllTabs: () => void
   reconnectTab: (tabId: string) => void
   renameTab: (tabId: string, title: string) => void
   setTabRemark: (tabId: string, remark: string) => void
   setSessionRemark: (session: SessionConfig, remark: string) => Promise<void>
+  setSessionGroup: (session: SessionConfig, group: string) => Promise<void>
+  renameSessionGroup: (oldGroup: string, newGroup: string) => Promise<void>
   setActiveTab: (tabId: string) => void
   toggleListen: (session: SessionConfig) => Promise<void>
   /** 主进程终端状态事件入口（App 中订阅一次） */
@@ -120,23 +153,22 @@ interface AppState {
   onReverseState: (e: ReverseListenState) => void
   onReverseIncoming: (e: ReverseIncoming) => void
 
-  toggleSidebar: () => void
+  toggleMaskHosts: () => void
   toggleDesktopPerformance: () => void
-  setLocale: (locale: 'zh' | 'en') => void
   setDesktopIme: (viewId: string, active: boolean) => void
-  setSidebarPane: (pane: 'connect' | 'files') => void
+  setSidebarPane: (pane: 'connect' | 'files' | 'agent') => void
   toggleGroup: (group: string) => void
   selectSession: (id: string) => void
   openRemoteEditor: (sessionId: string, file: { path: string; name: string }, pin?: boolean) => void
   closeEditorTab: (key: string) => void
-  activateEditorTab: (key: string) => void
+  activateEditorTab: (key: string | null) => void
   setEditorDirty: (key: string, dirty: boolean) => void
   pinEditorTab: (key: string) => void
   setSearch: (v: string) => void
   setEditing: (
     v:
       | null
-      | { action: 'create'; mode: ConnectMode; protocol?: SessionProtocol; host?: string; port?: number }
+      | { action: 'create'; mode: ConnectMode; protocol?: SessionProtocol; host?: string; port?: number; group?: string }
       | { action: 'edit'; session: SessionConfig }
   ) => void
 }
@@ -145,16 +177,47 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let restoredWindows = false
 const bootAppearance = readCachedAppearance()
 
+function sessionPatchInput(session: SessionConfig, patch: Partial<SessionInput>): SessionInput {
+  return {
+    name: session.name,
+    group: session.group,
+    protocol: session.protocol,
+    mode: session.mode,
+    host: session.host,
+    port: session.port,
+    username: session.username,
+    authType: session.authType,
+    keyPath: session.keyPath,
+    serialPath: session.serialPath,
+    baudRate: session.baudRate,
+    dataBits: session.dataBits,
+    stopBits: session.stopBits,
+    parity: session.parity,
+    listenPort: session.listenPort,
+    remark: session.remark,
+    jumpHost: session.jumpHost ?? '',
+    jumpPort: session.jumpPort,
+    jumpUsername: session.jumpUsername,
+    sshOptions: session.sshOptions,
+    sftpMode: session.sftpMode,
+    desktopOptions: session.desktopOptions,
+    ...patch
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   sessions: [],
   hostNotes: {},
-  sessionStatus: {},
   termState: {},
   desktopState: {},
+  desktopEpoch: {},
   tabs: [],
   activeTabId: null,
-  sidebarCollapsed: false,
-  locale: typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en',
+  maskHosts: readStoredMask(),
+  locale: resolveUiLocale(
+    bootAppearance.language,
+    typeof navigator !== 'undefined' ? navigator.language : 'en'
+  ),
   desktopPerformance: false,
   desktopIme: {},
   sidebarPane: 'connect',
@@ -240,7 +303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveMcp: async (input) => {
     const mcp = await window.api.mcp.save(input)
     const mcpRuntime = await window.api.mcp.state()
-    set({ mcp, mcpRuntime, settingsOpen: false })
+    set({ mcp, mcpRuntime })
   },
 
   onMcpState: (mcpRuntime) => set({ mcpRuntime }),
@@ -289,9 +352,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   onSessionsChanged: (sessions) => {
     const ids = new Set(sessions.map((session) => session.id))
     const selected = get().selectedSessionId
+    const staleEditors = get().editorTabs.filter((tab) => !ids.has(tab.sessionId))
+    for (const editor of staleEditors) dropBuffer(editor.key)
+    const remainingEditors = get().editorTabs.filter((tab) => ids.has(tab.sessionId))
+    const activeEditorKey =
+      get().activeEditorKey && remainingEditors.some((tab) => tab.key === get().activeEditorKey)
+        ? get().activeEditorKey
+        : null
     set({
       sessions,
-      selectedSessionId: selected && ids.has(selected) ? selected : null
+      selectedSessionId: selected && ids.has(selected) ? selected : null,
+      editorTabs: remainingEditors,
+      activeEditorKey
     })
     for (const tab of get().tabs) {
       if (tab.sessionId && !ids.has(tab.sessionId)) get().closeTab(tab.id)
@@ -318,7 +390,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteSession: async (id) => {
     await window.api.sessions.delete(id)
-    // 关掉该会话已打开的标签
+    for (const editor of get().editorTabs.filter((item) => item.sessionId === id)) {
+      dropBuffer(editor.key)
+    }
+    const remainingEditors = get().editorTabs.filter((item) => item.sessionId !== id)
+    set({
+      editorTabs: remainingEditors,
+      activeEditorKey:
+        get().activeEditorKey && remainingEditors.some((item) => item.key === get().activeEditorKey)
+          ? get().activeEditorKey
+          : null
+    })
     for (const t of get().tabs.filter((t) => t.sessionId === id)) {
       get().closeTab(t.id)
     }
@@ -331,7 +413,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openSessionTab: (session, fresh = false) => {
-    set({ selectedSessionId: session.id })
+    set({ selectedSessionId: session.id, activeEditorKey: null })
     if ((session.mode ?? 'forward') === 'reverse') {
       void get().toggleListen(session)
       return
@@ -343,16 +425,24 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ activeTabId: existing.id })
         return
       }
-      const tab: Tab = { id: newViewId(), sessionId: session.id, kind, title: i18n.t('common.desktop', { defaultValue: 'Desktop' }) }
+      const tab: Tab = {
+        id: newViewId(),
+        sessionId: session.id,
+        kind,
+        title: i18n.t('common.desktop', { defaultValue: 'Desktop' })
+      }
       set({ tabs: [...get().tabs, tab], activeTabId: tab.id })
-      void window.api.desktop.open(tab.id, session.id).catch((error) => {
-        get().onDesktopStatus({
-          viewId: tab.id,
-          sessionId: session.id,
-          status: 'error',
-          message: error instanceof Error ? error.message : String(error)
+      // 内嵌 VNC / IronRDP 在各自视图挂载时建立连接；仅原生 FreeRDP 进程在此处直接拉起
+      if (session.protocol === 'rdp' && session.desktopOptions?.nativeClient) {
+        void window.api.desktop.open(tab.id, session.id).catch((error) => {
+          get().onDesktopStatus({
+            viewId: tab.id,
+            sessionId: session.id,
+            status: 'error',
+            message: error instanceof Error ? error.message : String(error)
+          })
         })
-      })
+      }
       return
     }
     if (!fresh) {
@@ -388,7 +478,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       kind: 'local',
       title: i18n.t('common.window_number', { defaultValue: 'Window {{n}}', n: count + 1 })
     }
-    set({ tabs: [...get().tabs, tab], activeTabId: tab.id })
+    set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeEditorKey: null })
     window.api.term.create({ termId: tab.id, kind: 'local', title: tab.title, cols: 80, rows: 24 })
   },
 
@@ -408,29 +498,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSessionRemark: async (session, remark) => {
     const text = remark.replace(/\s+/g, ' ').trim().slice(0, 200)
     if (text === (session.remark ?? '').trim()) return
-    await window.api.sessions.update(session.id, {
-      name: session.name,
-      group: session.group,
-      protocol: session.protocol,
-      mode: session.mode,
-      host: session.host,
-      port: session.port,
-      username: session.username,
-      authType: session.authType,
-      keyPath: session.keyPath,
-      serialPath: session.serialPath,
-      baudRate: session.baudRate,
-      dataBits: session.dataBits,
-      stopBits: session.stopBits,
-      parity: session.parity,
-      listenPort: session.listenPort,
-      remark: text,
-      jumpHost: session.jumpHost ?? '',
-      jumpPort: session.jumpPort,
-      jumpUsername: session.jumpUsername,
-      sshOptions: session.sshOptions
-    })
+    await window.api.sessions.update(session.id, sessionPatchInput(session, { remark: text }))
     await get().loadSessions()
+  },
+
+  setSessionGroup: async (session, group) => {
+    const next = group.replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (next === (session.group ?? '').trim()) return
+    await window.api.sessions.update(session.id, sessionPatchInput(session, { group: next }))
+    await get().loadSessions()
+  },
+
+  renameSessionGroup: async (oldGroup, newGroup) => {
+    const from = oldGroup.trim()
+    const to = newGroup.replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (!from || from === to) return
+    const targets = get().sessions.filter((s) => (s.group ?? '').trim() === from)
+    await Promise.all(
+      targets.map((session) => window.api.sessions.update(session.id, sessionPatchInput(session, { group: to })))
+    )
+    if (targets.length > 0) await get().loadSessions()
   },
 
   reconnectTab: (tabId) => {
@@ -443,14 +530,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
     if (isDesktopProtocol(tab.kind)) {
       if (!tab.sessionId) return
-      void window.api.desktop.open(tab.id, tab.sessionId).catch((error) => {
-        get().onDesktopStatus({
-          viewId: tab.id,
-          sessionId: tab.sessionId!,
-          status: 'error',
-          message: error instanceof Error ? error.message : String(error)
+      const session = get().sessions.find((s) => s.id === tab.sessionId)
+      if (session?.protocol === 'rdp' && session.desktopOptions?.nativeClient) {
+        void window.api.desktop.open(tab.id, tab.sessionId).catch((error) => {
+          get().onDesktopStatus({
+            viewId: tab.id,
+            sessionId: tab.sessionId!,
+            status: 'error',
+            message: error instanceof Error ? error.message : String(error)
+          })
         })
-      })
+      } else {
+        set({ desktopEpoch: { ...get().desktopEpoch, [tabId]: (get().desktopEpoch[tabId] ?? 0) + 1 } })
+      }
       return
     }
     const status = get().termState[tabId]?.status
@@ -474,11 +566,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     delete termState[tabId]
     const desktopState = { ...get().desktopState }
     delete desktopState[tabId]
-    set({ tabs, activeTabId, termState, desktopState })
+    const desktopIme = { ...get().desktopIme }
+    delete desktopIme[tabId]
+    const desktopEpoch = { ...get().desktopEpoch }
+    delete desktopEpoch[tabId]
+    set({ tabs, activeTabId, termState, desktopState, desktopIme, desktopEpoch })
     if (tab?.kind === 'rdp') void import('../desktop/rdpAgent').then((m) => m.unregisterRdp(tabId))
-    if (tab && isDesktopProtocol(tab.kind)) window.api.desktop.close(tabId)
+    if (tab && isDesktopProtocol(tab.kind)) void window.api.desktop.close(tabId)
     else window.api.term.close(tabId)
     terminalPool.dispose(tabId)
+  },
+
+  closeOtherTabs: (keepTabId) => {
+    for (const tab of [...get().tabs]) {
+      if (tab.id !== keepTabId) get().closeTab(tab.id)
+    }
+  },
+
+  closeAllTabs: () => {
+    for (const tab of [...get().tabs]) {
+      get().closeTab(tab.id)
+    }
   },
 
   setActiveTab: (tabId) => {
@@ -512,25 +620,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   onTermStatus: (e) => {
-    const termState = { ...get().termState, [e.termId]: { status: e.status, error: e.error } }
-    const patch: Partial<AppState> = { termState }
-    // 正向 SSH 才用终端状态点亮会话；反向监听的状态由 listeners 单独维护
-    if (e.sessionId && get().tabs.some((t) => t.id === e.termId && t.kind === 'ssh')) {
-      const st: SessionStatus = e.status === 'error' ? 'disconnected' : (e.status as SessionStatus)
-      patch.sessionStatus = { ...get().sessionStatus, [e.sessionId]: st }
-    }
-    set(patch)
-    // 连接失败时把错误写进终端，用户能直接看到
+    set({ termState: { ...get().termState, [e.termId]: { status: e.status, error: e.error } } })
     if (e.status === 'error' && e.error) {
       terminalPool.write(e.termId, `\r\n\x1b[1;31m✗ ${e.error}\x1b[0m\r\n`)
     }
   },
 
   onDesktopStatus: (e) => {
-    const desktopState = { ...get().desktopState, [e.viewId]: { status: e.status, error: e.message } }
-    const sessionStatus = { ...get().sessionStatus }
-    if (e.status !== 'connecting') sessionStatus[e.sessionId] = e.status === 'error' ? 'disconnected' : e.status
-    set({ desktopState, sessionStatus })
+    set({ desktopState: { ...get().desktopState, [e.viewId]: { status: e.status, error: e.message } } })
   },
 
   onTermMeta: (e) => {
@@ -542,13 +639,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   onReverseState: (e) => set({ listeners: { ...get().listeners, [e.sessionId]: e } }),
 
   onReverseIncoming: (e) => {
-    // 挂上 xterm 的数据订阅；主进程那边终端已建好，bindView 时补推之前缓冲的输出
     terminalPool.ensure(e.termId)
     if (get().tabs.some((t) => t.id === e.termId)) {
       set({ activeTabId: e.termId, selectedSessionId: e.sessionId })
       return
     }
-    const session = get().sessions.find((s) => s.id === e.sessionId)
     const n = get().tabs.filter((tab) => tab.sessionId === e.sessionId && tab.kind === 'reverse').length + 1
     const tab: Tab = {
       id: e.termId,
@@ -564,9 +659,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
   },
 
-  toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
+  toggleMaskHosts: () => {
+    const next = !get().maskHosts
+    set({ maskHosts: next })
+    try {
+      localStorage.setItem(MASK_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      /* ignore */
+    }
+  },
+
   toggleDesktopPerformance: () => set({ desktopPerformance: !get().desktopPerformance }),
-  setLocale: (locale) => set({ locale }),
   setDesktopIme: (viewId, active) => set({ desktopIme: { ...get().desktopIme, [viewId]: active } }),
   setSidebarPane: (pane) => set({ sidebarPane: pane }),
   toggleGroup: (group) =>

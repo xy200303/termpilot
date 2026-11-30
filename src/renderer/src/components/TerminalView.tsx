@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/context-menu'
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n'
-import { captureTerminalView, type CaptureDone } from '../terminal/captureView'
+import type { CaptureDone } from '../terminal/captureView'
 import { terminalPool } from '../terminal/TerminalPool'
 import { CaptureDialog } from './CaptureDialog'
 
@@ -62,6 +62,7 @@ export function TerminalView(props: { termId: string }) {
     void (async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve))
       try {
+        const { captureTerminalView } = await import('../terminal/captureView')
         const done = await captureTerminalView({
           termId: props.termId,
           mode: 'scrollback',

@@ -1,10 +1,10 @@
 import type { IconTheme } from './materialIcons'
 
-/* 图标清单和 1000 个 SVG 的 URL 都放在这个动态块里：
-   只有第一次渲染文件图标时才加载，不参与首屏。 */
+/* 图标清单按需加载；&no-inline 阻止 Vite 将 1200+ 个 SVG 内联成 1.17 MB 的 JS 字符串，
+   改为仅在画面真正渲染对应后缀文件时由浏览器按需解码单个静态 SVG。 */
 const iconUrls = import.meta.glob('../../../../node_modules/material-icon-theme/icons/*.svg', {
   eager: true,
-  query: '?url',
+  query: '?url&no-inline',
   import: 'default'
 }) as Record<string, string>
 

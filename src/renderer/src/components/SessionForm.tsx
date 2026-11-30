@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -93,6 +93,27 @@ export function SessionForm() {
   const editing = useAppStore((s) => s.editing)
   const setEditing = useAppStore((s) => s.setEditing)
   const saveSession = useAppStore((s) => s.saveSession)
+  const sessions = useAppStore((s) => s.sessions)
+
+  const existingGroups = useMemo(() => {
+    const names = new Set<string>()
+    for (const item of sessions) {
+      const g = item.group?.trim()
+      if (g) names.add(g)
+    }
+    try {
+      const raw = localStorage.getItem('termpilot.customGroups')
+      const parsed = raw ? JSON.parse(raw) : []
+      if (Array.isArray(parsed)) {
+        for (const g of parsed) {
+          if (typeof g === 'string' && g.trim()) names.add(g.trim())
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return [...names].sort((a, b) => a.localeCompare(b, 'zh'))
+  }, [editing, sessions])
 
   const t = useT()
   const creating = editing?.action === 'create'
@@ -141,6 +162,7 @@ export function SessionForm() {
     } else {
       setForm({
         ...empty(editing.mode, editing.protocol ?? 'ssh'),
+        group: editing.group ?? '',
         host: editing.host ?? '',
         port: editing.port ?? defaultPort(editing.protocol ?? 'ssh')
       })
@@ -322,7 +344,7 @@ export function SessionForm() {
         protocol,
         serialPath: next.serialPath?.trim() ?? '',
         remark: next.remark?.trim() ?? '',
-        group: '',
+        group: (next.group ?? '').trim(),
         mode,
         secret: next.secret ? next.secret : undefined,
         jumpHost: protocol === 'ssh' ? (next.jumpHost?.trim() ?? '') : '',
@@ -347,8 +369,16 @@ export function SessionForm() {
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {lockedHost ? t('form.new_connection_on_host', { host: lockedHost }) : creating ? t('form.new') : t('form.edit')}
-            {!lockedHost && (mode === 'forward' ? (protocol === 'ssh' ? t('form.ssh') : t(protocolLabel(protocol))) : t('form.reverse_listener'))}
+            {lockedHost
+              ? t('form.new_connection_on_host', { host: lockedHost })
+              : [
+                  creating ? t('form.new') : t('form.edit'),
+                  mode === 'forward'
+                    ? protocol === 'ssh'
+                      ? t('form.ssh')
+                      : t(protocolLabel(protocol))
+                    : t('form.reverse_listener')
+                ].join(i18n.language === 'en' ? ' ' : '')}
           </DialogTitle>
           <DialogDescription>
             {lockedHost
@@ -366,6 +396,14 @@ export function SessionForm() {
                 : t('form.listens_on_127_0_0_1_for_an_incoming_shell_expos')}
           </DialogDescription>
         </DialogHeader>
+
+        {existingGroups.length > 0 && (
+          <datalist id="termpilot-session-groups">
+            {existingGroups.map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+        )}
 
         {mode === 'forward' ? (
           <>
@@ -387,9 +425,19 @@ export function SessionForm() {
             )}
             {protocol !== 'ssh' ? (
               <div className="grid min-h-52 content-start gap-3">
-                <Field label={t('form.name')}>
-                  <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
-                </Field>
+                <div className="grid grid-cols-[1fr_9.5rem] gap-2">
+                  <Field label={t('form.name')}>
+                    <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
+                  </Field>
+                  <Field label={t('form.group')}>
+                    <Input
+                      list="termpilot-session-groups"
+                      value={form.group}
+                      placeholder={t('form.group_placeholder')}
+                      onChange={(e) => set('group', e.target.value)}
+                    />
+                  </Field>
+                </div>
                 <Field label={t('form.note')}>
                   <Input
                     value={form.remark ?? ''}
@@ -398,7 +446,7 @@ export function SessionForm() {
                   />
                 </Field>
                 {isDesktopProtocol(protocol) ? (
-                  <DesktopFields protocol={protocol} form={form} set={set} />
+                  <DesktopFields protocol={protocol} form={form} hasSecret={session?.hasSecret} set={set} />
                 ) : protocol === 'telnet' ? (
                   <div className="grid grid-cols-[1fr_6rem] gap-2">
                     <Field label={t('desktop.host')}>
@@ -587,7 +635,7 @@ export function SessionForm() {
                       applyCommand(text)
                     }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter') return
+                      if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
                       e.preventDefault()
                       applyCommand(command)
                     }}
@@ -597,9 +645,19 @@ export function SessionForm() {
                   />
                 </Field>
               )}
-              <Field label={t('form.name')}>
-                <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
-              </Field>
+              <div className="grid grid-cols-[1fr_9.5rem] gap-2">
+                <Field label={t('form.name')}>
+                  <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
+                </Field>
+                <Field label={t('form.group')}>
+                  <Input
+                    list="termpilot-session-groups"
+                    value={form.group}
+                    placeholder={t('form.group_placeholder')}
+                    onChange={(e) => set('group', e.target.value)}
+                  />
+                </Field>
+              </div>
               <Field label={t('form.note')}>
                 <Input
                   value={form.remark ?? ''}
@@ -776,8 +834,8 @@ export function SessionForm() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="off">{t('editor.close')}</SelectItem>
-                      <SelectItem value="on">{t('form.open')}</SelectItem>
+                      <SelectItem value="off">{t('common.off')}</SelectItem>
+                      <SelectItem value="on">{t('common.on')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>
@@ -814,9 +872,19 @@ export function SessionForm() {
           </>
         ) : (
           <div className="grid gap-3">
-            <Field label={t('form.name')}>
-              <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
-            </Field>
+            <div className="grid grid-cols-[1fr_9.5rem] gap-2">
+              <Field label={t('form.name')}>
+                <Input value={form.name} onChange={(e) => set('name', e.target.value)} />
+              </Field>
+              <Field label={t('form.group')}>
+                <Input
+                  list="termpilot-session-groups"
+                  value={form.group}
+                  placeholder={t('form.group_placeholder')}
+                  onChange={(e) => set('group', e.target.value)}
+                />
+              </Field>
+            </div>
             <Field label={t('form.local_port')}>
               <Input
                 type="number"
