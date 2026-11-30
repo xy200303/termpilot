@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { withBase } from 'vitepress'
+import { useData, withBase } from 'vitepress'
 import DotField from './components/DotField.vue'
+import ProductStage from './components/ProductStage.vue'
 import SignalStrip from './components/SignalStrip.vue'
 import { initSmoothScroll, prefersReduced, hasFinePointer, loadMotion } from './motion/engine'
 
-const VERSION = '0.9.1'
+const VERSION = '0.11.0'
 const REPO = 'https://github.com/xy200303/termpilot'
 const RELEASE_TAG = `${REPO}/releases/tag/v${VERSION}`
 const DL = `${REPO}/releases/latest/download`
@@ -16,7 +17,18 @@ const DOWNLOADS = {
   linux: `${DL}/TermPilot-${VERSION}.AppImage`
 }
 
+const BUILD_CODE = `git clone https://github.com/xy200303/termpilot.git
+cd termpilot
+npm install && npm run dist:win  # dist:mac / dist:linux`
+
 const { t, tm } = useI18n()
+const { lang } = useData()
+
+const isEn = computed(() => lang.value.startsWith('en'))
+const localePrefix = computed(() => (isEn.value ? '/en' : ''))
+const downloadLink = computed(() => withBase(`${localePrefix.value}/download`))
+const docsLink = computed(() => withBase(`${localePrefix.value}/guide/quickstart`))
+const changelogLink = computed(() => withBase(`${localePrefix.value}/changelog`))
 
 const announcement = computed(() => ({
   version: `v${VERSION}`,
@@ -24,24 +36,36 @@ const announcement = computed(() => ({
   link: RELEASE_TAG
 }))
 
-/* Hero 大标题：两行，第二行用强调色。逐字进场是纯 CSS（.hero-title .ch），
-   脚本没加载完也不会留白。 */
 const heroLines = computed(() => tm('home.hero.lines') as string[])
-const heroOffset = computed(() => heroLines.value[0].length)
+const heroOffset = computed(() => heroLines.value[0]?.length ?? 0)
 const heroEl = ref<HTMLElement | null>(null)
 const shotEl = ref<HTMLElement | null>(null)
+const copiedBuild = ref(false)
 
 const stats = computed(() => tm('home.stats') as Array<{ value: string; label: string; note: string }>)
 const tracks = computed(
-  () => tm('home.tracks') as Array<{ key: string; title: string; summary: string; points: string[] }>
+  () => tm('home.tracks') as Array<{ key: string; badge: string; title: string; summary: string; points: string[] }>
 )
-const steps = computed(() => tm('home.steps') as Array<{ title: string; text: string }>)
-const privacy = computed(() => tm('home.privacy') as Array<{ title: string; text: string }>)
+const archCoreItems = computed(() => tm('home.arch.coreItems') as string[])
 const shots = computed(() => tm('home.shots') as Array<{ src: string; title: string; text: string }>)
+const steps = computed(() => tm('home.steps') as Array<{ code: string; title: string; text: string }>)
+const privacy = computed(() => tm('home.privacy') as Array<{ title: string; text: string }>)
 const compare = computed(() => tm('home.compare') as { cols: string[]; rows: string[][] })
 const specs = computed(() => tm('home.specs') as string[][])
 const changelog = computed(() => tm('home.changelog') as Array<{ version: string; items: string[] }>)
 const faqs = computed(() => tm('home.faqs') as Array<{ q: string; a: string }>)
+
+const copyBuildCmd = async () => {
+  try {
+    await navigator.clipboard.writeText(BUILD_CODE)
+    copiedBuild.value = true
+    setTimeout(() => {
+      copiedBuild.value = false
+    }, 1800)
+  } catch {
+    /* clipboard blocked */
+  }
+}
 
 let observer: IntersectionObserver | null = null
 const teardowns: Array<() => void> = []
@@ -75,31 +99,27 @@ onMounted(async () => {
   document.querySelectorAll('.reveal').forEach((el) => observer?.observe(el))
 
   const reduced = prefersReduced()
-
-  /* 平滑滚动：仅精确指针 + 未开启减少动效 */
   if (!reduced) teardowns.push(await initSmoothScroll())
 
   const { animate, scroll } = await loadMotion()
 
-  /* 首屏点阵随滚动缓慢上移：做出前后景的深度差 */
   const hero = heroEl.value
   const field = hero?.querySelector<HTMLElement>('.dot-field')
   if (hero && field && !reduced) {
     teardowns.push(
-      scroll(animate(field, { y: [0, -64] }, { ease: 'linear' }), {
+      scroll(animate(field, { y: [0, -56] }, { ease: 'linear' }), {
         target: hero,
         offset: ['start start', 'end start']
       })
     )
   }
 
-  /* 产品窗：指针倾斜（幅度很小、弹簧跟随，回到 0 时也走弹簧） */
   const frame = shotEl.value
   if (frame && !reduced && hasFinePointer()) {
     let ctrl: { stop: () => void } | null = null
     const aim = (rx: number, ry: number, stiffness = 150) => {
       ctrl?.stop()
-      ctrl = animate(frame, { rotateX: rx, rotateY: ry }, { type: 'spring', stiffness, damping: 22 })
+      ctrl = animate(frame, { rotateX: rx, rotateY: ry }, { type: 'spring', stiffness, damping: 24 })
     }
     const onMove = (e: PointerEvent) => {
       const r = frame.getBoundingClientRect()
@@ -107,7 +127,7 @@ onMounted(async () => {
       const ny = (e.clientY - (r.top + r.height / 2)) / (r.height / 2)
       const cx = Math.max(-1, Math.min(1, nx))
       const cy = Math.max(-1, Math.min(1, ny))
-      aim(-cy * 2.4, cx * 3.2)
+      aim(-cy * 1.8, cx * 2.4)
     }
     const reset = () => aim(0, 0, 190)
     window.addEventListener('pointermove', onMove, { passive: true })
@@ -123,24 +143,25 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   observer?.disconnect()
   document.getElementById('faq-jsonld')?.remove()
-  for (const t of teardowns) t()
+  for (const fn of teardowns) fn()
 })
 </script>
 
 <template>
   <div class="landing">
-    <!-- 阅读进度细条 -->
     <div class="topline" />
 
     <!-- Hero -->
     <header ref="heroEl" class="hero">
-      <DotField class="hero-field" :gap="22" :radius="140" :push="34" />
+      <div class="hero-sheen" aria-hidden="true" />
+      <DotField class="hero-field" :gap="22" :radius="140" :push="32" />
       <div class="hero-inner">
         <a class="notice" :href="announcement.link" target="_blank" rel="noopener">
           <span class="notice-tag tnum">{{ announcement.version }}</span>
           <span class="notice-text">{{ announcement.text }}</span>
-          <span class="notice-arrow">→</span>
+          <span class="notice-arrow" aria-hidden="true">→</span>
         </a>
+
         <h1 class="hero-title">
           <span v-for="(line, li) in heroLines" :key="li" class="line">
             <span
@@ -152,37 +173,31 @@ onBeforeUnmount(() => {
             >
           </span>
         </h1>
+
         <p class="hero-sub">
           {{ t('home.hero.sub') }}
         </p>
+
         <div class="hero-cta">
-          <a v-press class="btn primary" :href="withBase('/download')">
+          <a v-press class="btn primary" :href="downloadLink">
             {{ t('home.cta.download') }}
-            <span class="arw">→</span>
+            <span class="arw" aria-hidden="true">→</span>
           </a>
-          <a v-press class="btn ghost" :href="withBase('/guide/quickstart')">{{ t('home.cta.docs') }}</a>
+          <a v-press class="btn ghost" :href="docsLink">{{ t('home.cta.docs') }}</a>
           <a v-press class="btn text" :href="REPO" target="_blank" rel="noopener">{{ t('home.cta.github') }}</a>
         </div>
         <p class="plat">{{ t('home.plat') }}</p>
 
         <div class="hero-shot">
           <div ref="shotEl" class="shot-frame">
-            <div class="window">
-              <div class="window-bar"><i /><i /><i /><span class="window-url">TermPilot</span></div>
-              <img
-                src="/shots/hero.png"
-                :alt="t('home.hero.alt')"
-                width="1280"
-                height="800"
-              />
-            </div>
+            <ProductStage />
           </div>
         </div>
       </div>
       <SignalStrip class="hero-signal" :height="72" :lines="3" />
     </header>
 
-    <!-- 数字条 -->
+    <!-- Precision Metrics Strip -->
     <section class="stats">
       <div class="wrap stats-grid">
         <div v-for="s in stats" :key="s.label" class="stat reveal">
@@ -193,56 +208,87 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 三条主线 -->
+    <!-- Bento Pillars -->
     <section class="section">
       <div class="wrap">
         <h2 class="reveal">{{ t('home.headings.tracks') }}</h2>
-        <div class="tracks">
-          <div v-for="t in tracks" :key="t.key" class="track reveal">
-            <h3>{{ t.title }}</h3>
-            <p class="track-sum">{{ t.summary }}</p>
+        <div class="bento-grid">
+          <article v-for="item in tracks" :key="item.key" v-spot class="bento-card reveal">
+            <div class="bento-top">
+              <div class="bento-icon" aria-hidden="true">
+                <svg v-if="item.key === 'connect'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                  <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                  <circle cx="7" cy="7" r="1" fill="currentColor" />
+                  <circle cx="7" cy="17" r="1" fill="currentColor" />
+                </svg>
+                <svg v-else-if="item.key === 'desktop'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="2.5" y="4" width="19" height="13" rx="2" />
+                  <path d="M8 20h8M12 17v3" stroke-linecap="round" />
+                </svg>
+                <svg v-else-if="item.key === 'operate'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="m7.5 9.5 3 2.5-3 2.5m5 0h4" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.8l2 2.2h8.2A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-11Z" />
+                </svg>
+              </div>
+              <span class="bento-badge">{{ item.badge }}</span>
+            </div>
+            <h3>{{ item.title }}</h3>
+            <p class="bento-sum">{{ item.summary }}</p>
             <ul>
-              <li v-for="p in t.points" :key="p">{{ p }}</li>
+              <li v-for="p in item.points" :key="p">{{ p }}</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dual Loopback Architecture -->
+    <section class="section dim">
+      <div class="wrap">
+        <div class="sec-head reveal">
+          <h2>{{ t('home.headings.arch') }}</h2>
+          <p class="sec-sub">{{ t('home.arch.sub') }}</p>
+        </div>
+
+        <div class="arch-board reveal">
+          <div class="arch-col side">
+            <div class="arch-tag blue">POST / GET · 127.0.0.1/mcp</div>
+            <h3>{{ t('home.arch.mcpTitle') }}</h3>
+            <div class="arch-mono">{{ t('home.arch.mcpClients') }}</div>
+            <p>{{ t('home.arch.mcpDesc') }}</p>
+          </div>
+
+          <div class="arch-col center">
+            <div class="arch-tag brass">MAIN PROCESS · ELECTRON + SQLITE</div>
+            <h3>{{ t('home.arch.coreTitle') }}</h3>
+            <ul class="arch-core-list">
+              <li v-for="ci in archCoreItems" :key="ci">{{ ci }}</li>
             </ul>
           </div>
-        </div>
-      </div>
-    </section>
 
-    <!-- 一条工作流 -->
-    <section class="section dim">
-      <div class="wrap">
-        <h2 class="reveal">{{ t('home.headings.steps') }}</h2>
-        <ol class="steps">
-          <li v-for="(s, i) in steps" :key="s.title" class="step reveal">
-            <span class="step-no tnum">{{ i + 1 }}</span>
-            <h3>{{ s.title }}</h3>
-            <p>{{ s.text }}</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <!-- 本地优先 / 隐私 -->
-    <section class="section">
-      <div class="wrap">
-        <h2 class="reveal">{{ t('home.headings.privacy') }}</h2>
-        <div class="privacy">
-          <div v-for="p in privacy" :key="p.title" class="privacy-item reveal">
-            <h3>{{ p.title }}</h3>
-            <p>{{ p.text }}</p>
+          <div class="arch-col side">
+            <div class="arch-tag emerald">GET / POST · 127.0.0.1/api</div>
+            <h3>{{ t('home.arch.apiTitle') }}</h3>
+            <div class="arch-mono">{{ t('home.arch.apiClients') }}</div>
+            <p>{{ t('home.arch.apiDesc') }}</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 界面 -->
-    <section class="section dim">
+    <!-- Real Dark-Mode Screenshots Gallery -->
+    <section class="section">
       <div class="wrap">
         <h2 class="reveal">{{ t('home.headings.shots') }}</h2>
-        <div class="shots">
-          <figure v-for="s in shots" :key="s.src" v-lift="3" v-spot class="shot reveal">
-            <img :src="s.src" :alt="s.title" width="1280" height="800" loading="lazy" />
+        <div class="shots-grid">
+          <figure v-for="s in shots" :key="s.src" v-lift="3" v-spot class="shot-card reveal">
+            <div class="shot-img-wrap">
+              <img :src="s.src" :alt="s.title" width="1600" height="1000" loading="lazy" />
+            </div>
             <figcaption>
               <b>{{ s.title }}</b>
               <span>{{ s.text }}</span>
@@ -252,11 +298,28 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 对照表 -->
+    <!-- 6-Step Workflow -->
+    <section class="section dim">
+      <div class="wrap">
+        <h2 class="reveal">{{ t('home.headings.steps') }}</h2>
+        <ol class="steps">
+          <li v-for="(s, i) in steps" :key="s.title" class="step reveal">
+            <div class="step-head">
+              <span class="step-no tnum">0{{ i + 1 }}</span>
+              <span class="step-code">{{ s.code }}</span>
+            </div>
+            <h3>{{ s.title }}</h3>
+            <p>{{ s.text }}</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Session Continuity Comparison -->
     <section class="section">
       <div class="wrap">
         <h2 class="reveal">{{ t('home.headings.compare') }}</h2>
-        <div class="table-scroll reveal">
+        <div class="table-wrap reveal">
           <table class="compare">
             <thead>
               <tr>
@@ -267,7 +330,9 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="row in compare.rows" :key="row[0]">
                 <th>{{ row[0] }}</th>
-                <td v-for="cell in row.slice(1)" :key="cell">{{ cell }}</td>
+                <td v-for="(cell, ci) in row.slice(1)" :key="ci" :class="{ highlight: ci === compare.cols.length - 1 }">
+                  {{ cell }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -275,54 +340,82 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 技术规格 -->
+    <!-- Local-First Security Boundaries -->
     <section class="section dim">
       <div class="wrap">
-        <h2 class="reveal">{{ t('home.headings.specs') }}</h2>
-        <table class="specs reveal">
-          <tbody>
-            <tr v-for="row in specs" :key="row[0]">
-              <th>{{ row[0] }}</th>
-              <td>{{ row[1] }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <h2 class="reveal">{{ t('home.headings.privacy') }}</h2>
+        <div class="privacy-grid">
+          <div v-for="(p, idx) in privacy" :key="p.title" class="privacy-card reveal">
+            <div class="p-icon" aria-hidden="true">
+              <svg v-if="idx === 0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+              <svg v-else-if="idx === 1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+              </svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+            </div>
+            <h3>{{ p.title }}</h3>
+            <p>{{ p.text }}</p>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- 开源 -->
+    <!-- Technical Specs + Build from Source -->
     <section class="section">
-      <div class="wrap oss">
-        <h2 class="reveal">{{ t('home.headings.oss') }}</h2>
-        <pre class="reveal"><code>git clone https://github.com/xy200303/termpilot.git
-cd termpilot
-npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
-        <p class="reveal">
-          {{ t('home.oss.lead') }}<a :href="REPO" target="_blank" rel="noopener">github.com/xy200303/termpilot</a>{{ t('home.oss.tail') }}
-        </p>
+      <div class="wrap">
+        <h2 class="reveal">{{ t('home.headings.specs') }}</h2>
+        <div class="specs-layout">
+          <table class="specs reveal">
+            <tbody>
+              <tr v-for="row in specs" :key="row[0]">
+                <th>{{ row[0] }}</th>
+                <td>{{ row[1] }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="oss-card reveal">
+            <div class="oss-head">
+              <span>{{ t('home.oss.title') }}</span>
+              <button type="button" class="copy-btn" @click="copyBuildCmd">
+                {{ copiedBuild ? t('home.oss.copied') : t('home.oss.copy') }}
+              </button>
+            </div>
+            <pre><code>{{ BUILD_CODE }}</code></pre>
+            <p class="oss-note">
+              {{ t('home.oss.lead') }}<a :href="REPO" target="_blank" rel="noopener">github.com/xy200303/termpilot</a>{{ t('home.oss.tail') }}
+            </p>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- 更新日志 -->
+    <!-- Recent Changelog -->
     <section class="section dim">
       <div class="wrap">
         <h2 class="reveal">{{ t('home.headings.changelog') }}</h2>
         <div class="changelog">
-          <div v-for="c in changelog" :key="c.version" class="release reveal">
-            <h3 class="tnum">v{{ c.version }}</h3>
+          <div v-for="c in changelog" :key="c.version" class="release-card reveal">
+            <div class="release-ver tnum">v{{ c.version }}</div>
             <ul>
               <li v-for="item in c.items" :key="item">{{ item }}</li>
             </ul>
           </div>
         </div>
         <p class="more reveal">
-          <a href="/changelog">{{ t('home.links.changelogMore') }}</a> ·
+          <a :href="changelogLink">{{ t('home.links.changelogMore') }}</a> ·
           <a :href="`${REPO}/blob/main/CHANGELOG.md`" target="_blank" rel="noopener">{{ t('home.links.changelogRepo') }}</a>
         </p>
       </div>
     </section>
 
-    <!-- FAQ -->
+    <!-- FAQs -->
     <section class="section">
       <div class="wrap">
         <h2 class="reveal">{{ t('home.headings.faqs') }}</h2>
@@ -335,15 +428,15 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
       </div>
     </section>
 
-    <!-- 收尾 -->
+    <!-- Final Download CTA -->
     <section class="final">
-      <div class="wrap">
+      <div class="wrap final-inner">
         <h2 class="reveal">{{ t('home.headings.final') }}</h2>
         <div class="cta reveal">
           <a v-press class="btn primary" :href="DOWNLOADS.win">{{ t('home.final.win') }}</a>
-          <a v-press class="btn primary" :href="DOWNLOADS.mac">{{ t('home.final.mac') }}</a>
-          <a v-press class="btn primary" :href="DOWNLOADS.linux">{{ t('home.final.linux') }}</a>
-          <a v-press class="btn text" href="/download">{{ t('home.final.all') }}</a>
+          <a v-press class="btn ghost" :href="DOWNLOADS.mac">{{ t('home.final.mac') }}</a>
+          <a v-press class="btn ghost" :href="DOWNLOADS.linux">{{ t('home.final.linux') }}</a>
+          <a v-press class="btn text" :href="downloadLink">{{ t('home.final.all') }} →</a>
         </div>
         <p class="fine reveal">{{ t('home.final.fine') }}</p>
       </div>
@@ -359,64 +452,68 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
 }
 
 .topline {
-  height: 2px;
-  background: var(--yc-ink-900);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(96, 165, 250, 0.5), rgba(196, 165, 116, 0.4), transparent);
 }
 
 /* ---------------------------------------------------------------- Hero */
-/* 版面靠留白和字号跨度撑；背景是一层可交互的点阵（DotField），不是光效 */
 .hero {
   position: relative;
   overflow: hidden;
-  padding: 96px 24px 0;
+  padding: 88px 24px 0;
+}
+.hero-sheen {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(960px 440px at 50% -8%, rgba(59, 130, 246, 0.16), transparent 72%),
+    radial-gradient(640px 320px at 78% 18%, rgba(196, 165, 116, 0.08), transparent 70%);
+  pointer-events: none;
 }
 .hero-field {
-  /* 只在上半屏露面，往下淡出，避免和正文抢注意力 */
   mask-image: linear-gradient(#000 0 42%, transparent 88%);
 }
 .hero-inner {
   position: relative;
-  max-width: 1020px;
+  max-width: 1080px;
   margin: 0 auto;
   text-align: center;
 }
-/* 首屏信号带：出血到两侧，做 hero 的收口 */
 .hero-signal {
   margin: 56px -24px 0;
   width: calc(100% + 48px);
 }
 
-/* 顶部公告条 */
+/* Release Notice Pill */
 .notice {
   position: relative;
   z-index: 2;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  width: fit-content;
   max-width: 100%;
   margin: 0 auto 28px;
-  padding: 6px 12px 6px 7px;
-  border-radius: var(--yc-radius-xs);
+  padding: 5px 13px 5px 6px;
+  border-radius: 999px;
   font-size: 13px;
-  color: var(--yc-ink-600);
-  background: #fff;
-  border: 1px solid var(--yc-line);
+  color: var(--yc-ink-700);
+  background: rgba(21, 28, 43, 0.85);
+  border: 1px solid var(--yc-hairline);
+  box-shadow: var(--yc-shadow-sm);
   text-decoration: none;
   transition: border-color 0.2s, color 0.2s;
 }
 .notice:hover {
-  border-color: var(--yc-line-strong);
+  border-color: var(--yc-hairline-strong);
   color: var(--yc-ink-900);
 }
 .notice-tag {
   flex: none;
-  padding: 2px 7px;
-  border-radius: var(--yc-radius-xs);
+  padding: 2px 8px;
+  border-radius: 999px;
   font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #fff;
+  font-weight: 700;
+  color: #080a0f;
   background: var(--yc-accent);
 }
 .notice-text {
@@ -436,14 +533,13 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
 }
 
 .hero-title {
-  font-size: clamp(32px, 5.2vw, 60px);
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
+  font-size: clamp(34px, 5.3vw, 62px);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
   color: var(--yc-ink-900);
-  margin: 10px 0 0;
+  margin: 8px 0 0;
 }
-/* 每行一个裁切盒：字从下方升上来，被行盒切住 */
 .hero-title .line {
   display: block;
   overflow: hidden;
@@ -452,13 +548,11 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
 }
 .hero-title .ch {
   display: inline-block;
-  /* 英文标题按单词内空格切分，空格字符也要占位，否则单词会粘在一起 */
   white-space: pre;
-  animation: tp-rise 0.92s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: calc(var(--ci, 0) * 45ms + 0.12s);
+  animation: tp-rise 0.88s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--ci, 0) * 38ms + 0.1s);
   will-change: transform;
 }
-/* 第一行铺垫、第二行主张：主张那句用品牌色点出来 */
 .hero-title .line:last-child .ch {
   color: var(--yc-accent);
 }
@@ -470,15 +564,16 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
     transform: translate3d(0, 0, 0);
   }
 }
+
 .hero-sub {
-  margin: 24px auto 0;
-  max-width: 620px;
+  margin: 22px auto 0;
+  max-width: 680px;
   font-size: 17px;
-  line-height: 1.8;
+  line-height: 1.78;
   color: var(--yc-ink-600);
   text-wrap: pretty;
-  animation: tp-fade-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: 0.62s;
+  animation: tp-fade-up 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 0.55s;
 }
 @keyframes tp-fade-up {
   from {
@@ -490,92 +585,49 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
     transform: none;
   }
 }
+
 .hero-cta {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   justify-content: center;
   align-items: center;
-  margin-top: 34px;
-  animation: tp-fade-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: 0.74s;
+  margin-top: 32px;
+  animation: tp-fade-up 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 0.66s;
 }
 .plat {
-  margin-top: 18px;
-  font-size: 13.5px;
+  margin-top: 16px;
+  font-size: 13px;
   color: var(--yc-ink-400);
-  animation: tp-fade-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: 0.8s;
+  animation: tp-fade-up 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 0.74s;
 }
 
-/* 窗口 / 截图框：细边 + 收紧的投影，像真的应用窗口 */
 .hero-shot {
   position: relative;
-  margin-top: 56px;
-  perspective: 1600px;
-  animation: tp-window-in 1s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: 0.86s;
+  margin-top: 46px;
+  perspective: 1800px;
+  animation: tp-window-in 0.95s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 0.8s;
 }
 @keyframes tp-window-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 26px, 0) scale(0.986);
+    transform: translate3d(0, 24px, 0) scale(0.988);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
-.shot-frame {
-  position: relative;
-}
-.window {
-  position: relative;
-  border-radius: var(--yc-radius-lg);
-  overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--yc-line);
-  box-shadow: var(--yc-shadow-lg);
-}
-.window-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 14px;
-  background: #fbfbfa;
-  border-bottom: 1px solid var(--yc-line-soft);
-}
-.window-bar i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #e4e4e7;
-}
-.window-bar i:nth-child(1) {
-  background: #ff5f57;
-}
-.window-bar i:nth-child(2) {
-  background: #febc2e;
-}
-.window-bar i:nth-child(3) {
-  background: #28c840;
-}
-.window-url {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--yc-ink-400);
-}
-.window img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
 
+/* Buttons */
 .cta {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 32px;
+  margin-top: 28px;
   align-items: center;
 }
 .btn {
@@ -588,65 +640,65 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   font-weight: 600;
   padding: 11px 22px;
   text-decoration: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 .btn.primary {
   background: var(--yc-btn);
-  color: var(--yc-paper);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.18);
+  color: var(--yc-btn-ink);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 .btn.primary:hover {
-  background: #000;
+  background: var(--yc-btn-hover);
 }
 .btn.ghost {
   border: 1px solid var(--yc-hairline-strong);
   color: var(--yc-ink-900);
-  background: #fff;
+  background: var(--yc-surface);
 }
 .btn.ghost:hover {
-  border-color: var(--yc-ink-400);
+  border-color: var(--yc-ink-600);
+  background: var(--yc-surface-elevated);
 }
 .btn.text {
   color: var(--yc-ink-600);
-  padding: 11px 6px;
+  padding: 11px 8px;
 }
 .btn.text:hover {
-  color: var(--yc-blue-600);
+  color: var(--yc-accent);
 }
-/* 尾部箭头随 hover 右移 */
 .btn .arw {
   display: inline-flex;
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .btn:hover .arw {
   transform: translateX(3px);
 }
 
-/* ---------------------------------------------------------------- 数字条 */
+/* ---------------------------------------------------------------- Metrics Strip */
 .stats {
   border-top: 1px solid var(--yc-hairline);
   border-bottom: 1px solid var(--yc-hairline);
-  background: var(--yc-paper);
+  background: var(--yc-paper-dim);
 }
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
 }
 .stat {
-  padding: 36px 20px;
+  padding: 34px 22px;
   border-left: 1px solid var(--yc-hairline);
 }
 .stat:first-child {
   border-left: none;
 }
 .stat-value {
-  font-size: 44px;
+  font-size: clamp(28px, 3.2vw, 40px);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--yc-ink-900);
 }
 .stat-label {
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 15px;
   font-weight: 600;
   color: var(--yc-ink-900);
@@ -657,200 +709,328 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   color: var(--yc-ink-400);
 }
 
-/* ---------------------------------------------------------------- 通用屏 */
+/* ---------------------------------------------------------------- Generic Sections */
 .section {
   padding: var(--yc-section-y) 0;
 }
 .section.dim {
   background: var(--yc-paper-dim);
+  border-top: 1px solid var(--yc-hairline);
+  border-bottom: 1px solid var(--yc-hairline);
 }
 .section h2 {
-  font-size: 38px;
+  font-size: clamp(27px, 3.4vw, 38px);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.022em;
+  line-height: 1.24;
   color: var(--yc-ink-900);
-  margin: 0 0 48px;
-  max-width: 22em;
+  margin: 0 0 40px;
+  max-width: 24em;
 }
-
-/* 三条主线 */
-.tracks {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 28px;
+.sec-head {
+  margin-bottom: 36px;
 }
-.track h3 {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--yc-ink-900);
+.sec-head h2 {
+  margin-bottom: 12px;
+}
+.sec-sub {
   margin: 0;
-  padding-top: 18px;
-  border-top: 2px solid var(--yc-ink-900);
-}
-.track-sum {
-  margin: 12px 0 16px;
-  font-size: 15px;
+  max-width: 52em;
+  font-size: 16px;
   line-height: 1.7;
   color: var(--yc-ink-600);
 }
-.track ul {
+
+/* ---------------------------------------------------------------- Bento Cards */
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+.bento-card {
+  position: relative;
+  padding: 28px;
+  border-radius: var(--yc-radius-l);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+  box-shadow: var(--yc-shadow-sm);
+  overflow: hidden;
+  transition: border-color 0.2s ease;
+}
+.bento-card:hover {
+  border-color: var(--yc-hairline-strong);
+}
+.bento-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 0%), var(--yc-spot-glow), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.24s;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .bento-card:hover::after {
+    opacity: 1;
+  }
+}
+.bento-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.bento-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--yc-surface-elevated);
+  border: 1px solid var(--yc-hairline);
+  color: var(--yc-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bento-icon svg {
+  width: 19px;
+  height: 19px;
+}
+.bento-badge {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  color: var(--yc-ink-400);
+}
+.bento-card h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--yc-ink-900);
+}
+.bento-sum {
+  margin: 10px 0 16px;
+  font-size: 15px;
+  line-height: 1.68;
+  color: var(--yc-ink-600);
+}
+.bento-card ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.track li {
+.bento-card li {
   position: relative;
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.65;
-  color: var(--yc-ink-600);
-  padding: 8px 0 8px 18px;
+  color: var(--yc-ink-700);
+  padding: 8px 0 8px 16px;
   border-top: 1px solid var(--yc-hairline);
 }
-.track li::before {
+.bento-card li::before {
   content: '';
   position: absolute;
   left: 0;
   top: 16px;
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
-  background: var(--yc-blue-600);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--yc-accent);
 }
 
-/* 工作流 */
+/* ---------------------------------------------------------------- Dual Architecture Board */
+.arch-board {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 18px;
+}
+.arch-col {
+  padding: 26px;
+  border-radius: var(--yc-radius-l);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+  box-shadow: var(--yc-shadow-sm);
+}
+.arch-col.center {
+  background: linear-gradient(180deg, var(--yc-surface-elevated), var(--yc-surface));
+  border-color: var(--yc-hairline-strong);
+}
+.arch-tag {
+  display: inline-block;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  margin-bottom: 14px;
+}
+.arch-tag.blue {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+.arch-tag.brass {
+  background: rgba(196, 165, 116, 0.16);
+  color: #e2c99e;
+}
+.arch-tag.emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+.arch-col h3 {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--yc-ink-900);
+}
+.arch-mono {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--yc-paper);
+  border: 1px solid var(--yc-hairline);
+  color: var(--yc-ink-700);
+  margin-bottom: 12px;
+}
+.arch-col p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.68;
+  color: var(--yc-ink-600);
+}
+.arch-core-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.arch-core-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--yc-hairline);
+  font-size: 14px;
+  color: var(--yc-ink-700);
+}
+
+/* ---------------------------------------------------------------- Real Screenshots Grid */
+.shots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+}
+.shot-card {
+  margin: 0;
+  position: relative;
+  padding: 14px;
+  border-radius: var(--yc-radius-l);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+  box-shadow: var(--yc-shadow-sm);
+}
+.shot-img-wrap {
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: #0d1117;
+}
+.shot-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.shot-card figcaption {
+  margin-top: 14px;
+  padding: 0 4px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--yc-ink-600);
+}
+.shot-card figcaption b {
+  color: var(--yc-ink-900);
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- 6-Step Workflow */
 .steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 32px 40px;
+  gap: 20px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .step {
-  border-top: 1px solid var(--yc-hairline-strong);
-  padding-top: 16px;
+  padding: 22px;
+  border-radius: var(--yc-radius-m);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+}
+.step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
 }
 .step-no {
-  display: inline-block;
-  font-size: 13px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
   font-weight: 700;
-  color: var(--yc-blue-600);
-  border: 1px solid var(--yc-blue-600);
-  border-radius: 999px;
-  width: 26px;
-  height: 26px;
-  line-height: 24px;
-  text-align: center;
+  color: var(--yc-accent);
+}
+.step-code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--yc-paper);
+  border: 1px solid var(--yc-hairline);
+  color: var(--yc-ink-600);
 }
 .step h3 {
-  margin: 12px 0 6px;
+  margin: 0 0 8px;
   font-size: 17px;
   font-weight: 700;
   color: var(--yc-ink-900);
 }
 .step p {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--yc-ink-600);
 }
 
-/* 隐私 */
-.privacy {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 40px;
-}
-.privacy-item h3 {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0 0 10px;
-  color: var(--yc-ink-900);
-}
-.privacy-item p {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.75;
-  color: var(--yc-ink-600);
-}
-
-/* 界面截图 */
-.shots {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 32px;
-}
-.shot {
-  margin: 0;
-  position: relative;
-  border-radius: var(--yc-radius-m);
-}
-/* 指针跟随高光：位置由 v-spot 写进 --mx / --my，CSS 只画一层极淡的品牌色光 */
-.shot::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: radial-gradient(
-    220px circle at var(--mx, 50%) var(--my, 0%),
-    rgba(29, 78, 216, 0.07),
-    transparent 68%
-  );
-  opacity: 0;
-  transition: opacity 0.24s;
-  pointer-events: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  .shot:hover::after {
-    opacity: 1;
-  }
-}
-.shot img {
-  width: 100%;
-  height: auto;
-  display: block;
-  border-radius: var(--yc-radius-m);
-  box-shadow: var(--yc-shadow);
-}
-.shot figcaption {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  margin-top: 12px;
-  font-size: 14px;
-  color: var(--yc-ink-600);
-}
-.shot figcaption b {
-  color: var(--yc-ink-900);
-  font-weight: 700;
-}
-
-/* 对照表 */
-.table-scroll {
+/* ---------------------------------------------------------------- Comparison Table */
+.table-wrap {
   overflow-x: auto;
+  border-radius: var(--yc-radius-m);
+  border: 1px solid var(--yc-hairline);
+  background: var(--yc-surface);
 }
 .compare {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14.5px;
-  min-width: 720px;
+  font-size: 14px;
+  min-width: 740px;
 }
 .compare th,
 .compare td {
   text-align: left;
-  padding: 14px 16px;
+  padding: 15px 18px;
   border-top: 1px solid var(--yc-hairline);
   vertical-align: top;
   line-height: 1.6;
 }
 .compare thead th {
   border-top: none;
-  border-bottom: 2px solid var(--yc-ink-900);
-  font-size: 14px;
+  background: var(--yc-surface-elevated);
+  font-size: 13.5px;
+  font-weight: 700;
   color: var(--yc-ink-900);
 }
 .compare thead th:last-child {
-  color: var(--yc-blue-600);
+  color: var(--yc-accent);
 }
 .compare tbody th {
   color: var(--yc-ink-900);
@@ -860,18 +1040,70 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
 .compare tbody td {
   color: var(--yc-ink-600);
 }
+.compare tbody td.highlight {
+  color: var(--yc-ink-900);
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.06);
+}
 
-/* 技术规格 */
+/* ---------------------------------------------------------------- Security Cards */
+.privacy-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+.privacy-card {
+  padding: 24px;
+  border-radius: var(--yc-radius-m);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+}
+.p-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--yc-surface-elevated);
+  border: 1px solid var(--yc-hairline);
+  color: var(--yc-brass);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.p-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.privacy-card h3 {
+  font-size: 17.5px;
+  font-weight: 700;
+  margin: 0 0 8px;
+  color: var(--yc-ink-900);
+}
+.privacy-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.72;
+  color: var(--yc-ink-600);
+}
+
+/* ---------------------------------------------------------------- Specs + Source Build */
+.specs-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 28px;
+  align-items: start;
+}
 .specs {
   width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: 14.5px;
 }
 .specs th,
 .specs td {
   text-align: left;
-  padding: 14px 8px;
-  border-top: 1px solid var(--yc-hairline-strong);
+  padding: 13px 10px;
+  border-top: 1px solid var(--yc-hairline);
   vertical-align: top;
   line-height: 1.65;
 }
@@ -880,7 +1112,7 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   border-top: none;
 }
 .specs th {
-  width: 180px;
+  width: 148px;
   color: var(--yc-ink-900);
   font-weight: 600;
   white-space: nowrap;
@@ -889,80 +1121,118 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   color: var(--yc-ink-600);
 }
 
-/* 开源 */
-.oss pre {
-  background: var(--yc-ink-900);
-  color: #e8e7e5;
-  border-radius: var(--yc-radius-m);
-  padding: 20px 24px;
-  font-size: 14px;
-  line-height: 1.8;
-  overflow-x: auto;
-  max-width: 640px;
+.oss-card {
+  padding: 24px;
+  border-radius: var(--yc-radius-l);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+  box-shadow: var(--yc-shadow-sm);
 }
-.oss pre code {
+.oss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--yc-ink-900);
+}
+.copy-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--yc-hairline-strong);
+  background: var(--yc-surface-elevated);
+  color: var(--yc-ink-700);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copy-btn:hover {
+  color: var(--yc-ink-900);
+}
+.oss-card pre {
+  margin: 0;
+  background: var(--yc-code-bg);
+  color: var(--yc-code-ink);
+  border: 1px solid var(--yc-hairline);
+  border-radius: var(--yc-radius-s);
+  padding: 16px 18px;
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-x: auto;
+}
+.oss-card pre code {
   font-family: var(--vp-font-family-mono);
 }
-.oss p {
-  font-size: 15px;
+.oss-note {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  line-height: 1.7;
   color: var(--yc-ink-600);
-  max-width: 44em;
-  line-height: 1.75;
 }
-.oss a {
-  color: var(--yc-blue-600);
+.oss-note a {
+  color: var(--yc-accent);
 }
 
-/* 更新日志 */
+/* ---------------------------------------------------------------- Changelog */
 .changelog {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 40px;
+  gap: 20px;
 }
-.release h3 {
-  margin: 0;
-  font-size: 17px;
+.release-card {
+  padding: 24px;
+  border-radius: var(--yc-radius-m);
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+}
+.release-ver {
+  display: inline-block;
+  font-family: var(--vp-font-family-mono);
+  font-size: 15px;
   font-weight: 700;
-  color: var(--yc-ink-900);
-  padding-top: 14px;
-  border-top: 2px solid var(--yc-ink-900);
+  color: var(--yc-accent);
+  margin-bottom: 12px;
 }
-.release ul {
-  margin: 12px 0 0;
+.release-card ul {
+  margin: 0;
   padding-left: 18px;
 }
-.release li {
+.release-card li {
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.68;
   color: var(--yc-ink-600);
   margin-bottom: 8px;
 }
 .more {
-  margin-top: 32px;
+  margin-top: 28px;
   font-size: 14.5px;
 }
 .more a {
-  color: var(--yc-blue-600);
+  color: var(--yc-accent);
 }
 
-/* FAQ */
+/* ---------------------------------------------------------------- FAQs */
 .faqs {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 0 48px;
+  gap: 0 44px;
 }
 .faq {
-  border-top: 1px solid var(--yc-hairline-strong);
+  border-top: 1px solid var(--yc-hairline);
   padding: 18px 0;
 }
 .faq summary {
   cursor: pointer;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--yc-ink-900);
   list-style: none;
   position: relative;
   padding-right: 28px;
+}
+.faq summary::-webkit-details-marker {
+  display: none;
 }
 .faq summary::after {
   content: '+';
@@ -971,41 +1241,42 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   top: 0;
   font-weight: 400;
   color: var(--yc-ink-400);
-  transition: transform 0.15s ease;
+  transition: transform 0.16s ease;
 }
 .faq[open] summary::after {
   transform: rotate(45deg);
 }
 .faq p {
   margin: 12px 0 0;
-  font-size: 14.5px;
-  line-height: 1.75;
+  font-size: 14px;
+  line-height: 1.72;
   color: var(--yc-ink-600);
 }
 
-/* 收尾 */
+/* ---------------------------------------------------------------- Final CTA */
 .final {
   padding: var(--yc-section-y) 0 calc(var(--yc-section-y) * 0.75);
   border-top: 1px solid var(--yc-hairline);
+  background: radial-gradient(760px 320px at 50% 0%, rgba(59, 130, 246, 0.12), transparent 72%);
 }
 .final h2 {
-  font-size: 40px;
+  font-size: clamp(28px, 3.6vw, 40px);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.022em;
   color: var(--yc-ink-900);
   margin: 0;
-  max-width: 18em;
+  max-width: 20em;
 }
 .fine {
-  margin-top: 36px;
+  margin-top: 32px;
   font-size: 13px;
   color: var(--yc-ink-400);
 }
 
-/* ---------------------------------------------------------------- 移动端 */
+/* ---------------------------------------------------------------- Responsive */
 @media (max-width: 960px) {
   .hero {
-    padding-top: 68px;
+    padding-top: 64px;
   }
   .notice-text {
     white-space: normal;
@@ -1022,24 +1293,15 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   .stat:nth-child(-n + 2) {
     border-top: none;
   }
-  .tracks,
-  .privacy,
-  .changelog {
-    grid-template-columns: 1fr;
-    gap: 32px;
-  }
-  .steps {
-    grid-template-columns: 1fr;
-  }
-  .shots {
-    grid-template-columns: 1fr;
-  }
+  .bento-grid,
+  .arch-board,
+  .shots-grid,
+  .steps,
+  .privacy-grid,
+  .specs-layout,
+  .changelog,
   .faqs {
     grid-template-columns: 1fr;
-  }
-  .section h2,
-  .final h2 {
-    font-size: 29px;
   }
   .cta .btn.primary,
   .cta .btn.ghost,
@@ -1049,14 +1311,12 @@ npm install && npm run dist:win  # dist:mac / dist:linux</code></pre>
   }
 }
 
-/* 英文标题按字符切分后不能在字符间折行，窄屏只能靠字号保证一行放得下 */
 @media (max-width: 640px) {
   .hero-title {
-    font-size: clamp(18px, 7.2vw, 30px);
+    font-size: clamp(22px, 7.2vw, 34px);
   }
 }
 
-/* 减少动效：逐字进场与窗口进场都停，内容保持完整 */
 @media (prefers-reduced-motion: reduce) {
   .hero-title .ch,
   .hero-sub,

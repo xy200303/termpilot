@@ -2,27 +2,23 @@ import { defineConfig } from 'vitepress'
 
 const SITE_URL = 'https://term.xyun.dev'
 const SITE_NAME = 'TermPilot'
-const SITE_TITLE = 'TermPilot — Agent 可操控的终端与远程桌面'
+const SITE_TITLE = 'TermPilot — 你的终端，助手可以接着用'
 const SITE_DESC =
-  '本机终端与图形桌面：SSH / Telnet / 串口 / VNC / RDP，多标签终端、SFTP 文件传输和双向剪贴板。内置 MCP Server，AI 助手接着你登录好的会话继续操作。'
+  '本机终端与远程桌面：SSH / Telnet / 串口 / VNC / RDP，三栏工作台、SFTP 在线编辑与双向剪贴板。内置标准 /mcp（36 个工具）与独立 /api 接口，口令不出本机。'
 const OG_IMAGE = `${SITE_URL}/og-image.png`
 const REPO = 'https://github.com/xy200303/termpilot'
-const VERSION = '0.9.1'
+const VERSION = '0.11.0'
 
 const EN_TITLE = 'TermPilot — terminals and desktops your agent can keep using'
 const EN_DESC =
-  'Local SSH / Telnet / serial terminals and VNC / RDP desktops with a built-in MCP server. Sign in yourself, then let your agent continue on the same session or the same desktop.'
+  'Local SSH, Telnet and serial terminals plus embedded VNC and RDP desktops. Sign in yourself, then let your AI agent continue on the same live session via /mcp and /api.'
 
-/* 首页按系统语言选落地页：中文系统进中文首页，其余进 /en/。
-   只在首页生效，深链接不劫持；用语言切换器选过就记住，不再自动跳。
-   ?lang=zh / ?lang=en 可以强制并记住，分享链接也好用。 */
 const LANG_BOOT = `(function () {
   try {
     var forced = new URLSearchParams(location.search).get('lang')
     if (forced === 'zh' || forced === 'en') localStorage.setItem('termpilot.lang', forced)
     var p = location.pathname
     if (p !== '/' && p !== '/index.html') return
-    /* 爬虫的 Accept-Language 大多是 en-US，别把中文首页跳走，否则收录不到 */
     if (/bot|crawl|spider|slurp|preview/i.test(navigator.userAgent || '')) return
     var pick = localStorage.getItem('termpilot.lang')
     if (!pick) {
@@ -33,7 +29,6 @@ const LANG_BOOT = `(function () {
   } catch (e) {}
 })()`
 
-/* 点语言切换器即视为明确选择，写进 localStorage，首页不再自动改回去 */
 const LANG_CHOICE = `(function () {
   document.addEventListener('click', function (event) {
     var el = event.target
@@ -46,35 +41,48 @@ const LANG_CHOICE = `(function () {
   }, true)
 })()`
 
-/* 两种语言都有的页面互相声明 hreflang；只在一侧存在的页面不加，避免指向 404 */
 const LOCALE_ALTERNATES: Record<string, string> = {
   '': 'en/',
   'en/': '',
   download: 'en/download',
   'en/download': 'download',
+  changelog: 'en/changelog',
+  'en/changelog': 'changelog',
   'guide/quickstart': 'en/guide/quickstart',
-  'en/guide/quickstart': 'guide/quickstart'
+  'en/guide/quickstart': 'guide/quickstart',
+  'guide/interface': 'en/guide/interface',
+  'en/guide/interface': 'guide/interface',
+  'guide/concepts': 'en/guide/concepts',
+  'en/guide/concepts': 'guide/concepts',
+  'guide/troubleshooting': 'en/guide/troubleshooting',
+  'en/guide/troubleshooting': 'guide/troubleshooting'
 }
 
 const EN_NAV = [
   { text: 'Home', link: '/en/' },
   { text: 'Download', link: '/en/download' },
   { text: 'Docs', link: '/en/guide/quickstart' },
+  { text: 'Changelog', link: '/en/changelog' },
   { text: 'GitHub', link: REPO }
 ]
 
 const EN_SIDEBAR = {
   '/en/guide/': [
     {
-      text: 'Guide',
-      items: [{ text: 'Quick start', link: '/en/guide/quickstart' }]
+      text: 'Documentation',
+      items: [
+        { text: 'Quick start', link: '/en/guide/quickstart' },
+        { text: 'Interface tour', link: '/en/guide/interface' },
+        { text: 'Core concepts', link: '/en/guide/concepts' },
+        { text: 'Troubleshooting', link: '/en/guide/troubleshooting' }
+      ]
     }
   ]
 }
 
 const JSON_LD_KEYWORDS = {
-  zh: 'SSH 终端,SFTP,Telnet,串口,VNC,RDP,MCP,AI Agent,终端模拟器',
-  en: 'SSH terminal,SFTP,Telnet,serial,VNC,RDP,MCP,AI agent,terminal emulator'
+  zh: 'SSH 终端,SFTP,Telnet,串口,VNC,RDP,IronRDP,MCP,AI Agent,终端模拟器',
+  en: 'SSH terminal,SFTP,Telnet,serial,VNC,RDP,IronRDP,MCP,AI agent,terminal emulator'
 }
 
 const softwareJsonLd = (isEn: boolean) => ({
@@ -104,12 +112,12 @@ const websiteJsonLd = (isEn: boolean) => ({
 })
 
 const META_KEYWORDS = {
-  zh: 'SSH 终端,SFTP 文件传输,Telnet,串口终端,VNC,RDP,远程桌面,MCP Server,AI Agent 终端,TermPilot',
-  en: 'SSH terminal,SFTP transfer,Telnet,serial console,VNC,RDP,remote desktop,MCP server,AI agent terminal,TermPilot'
+  zh: 'SSH 终端,SFTP 文件传输,Telnet,串口终端,VNC,RDP,IronRDP,远程桌面,MCP Server,AI Agent 终端,TermPilot',
+  en: 'SSH terminal,SFTP transfer,Telnet,serial console,VNC,RDP,IronRDP,remote desktop,MCP server,AI agent terminal,TermPilot'
 }
 
 const OG_ALT = {
-  zh: 'TermPilot — Agent 可操控的终端与远程桌面',
+  zh: 'TermPilot — 你的终端，助手可以接着用',
   en: 'TermPilot — terminals and desktops your agent can keep using'
 }
 
@@ -138,7 +146,7 @@ export default defineConfig({
         darkModeSwitchLabel: 'Appearance',
         langMenuLabel: 'Change language',
         footer: {
-          message: `Open source under the <a href="${REPO}/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a> · <a href="/en/download">Download</a> · <a href="/en/guide/quickstart">Docs</a> · <a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a> · <a href="${REPO}" target="_blank" rel="noopener">GitHub</a>`,
+          message: `Open source under the <a href="${REPO}/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a> · <a href="/en/download">Download</a> · <a href="/en/guide/quickstart">Docs</a> · <a href="/en/changelog">Changelog</a> · <a href="${REPO}" target="_blank" rel="noopener">GitHub</a>`,
           copyright: 'Copyright © 2026 xy200303'
         }
       }
@@ -148,7 +156,7 @@ export default defineConfig({
   title: SITE_TITLE,
   description: SITE_DESC,
   base: '/',
-  appearance: 'force-light',
+  appearance: 'force-dark',
   lastUpdated: true,
   cleanUrls: true,
   srcExclude: ['README.md'],
@@ -159,7 +167,7 @@ export default defineConfig({
     ['link', { rel: 'stylesheet', href: '/fonts/mono/jetbrains-mono.css' }],
     ['meta', { name: 'author', content: 'xy200303' }],
     ['meta', { name: 'robots', content: 'index,follow,max-image-preview:large' }],
-    ['meta', { name: 'theme-color', content: '#f9f9f8' }],
+    ['meta', { name: 'theme-color', content: '#080a0f' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: SITE_NAME }],
     ['meta', { property: 'og:image', content: OG_IMAGE }],
@@ -170,8 +178,6 @@ export default defineConfig({
     ['script', {}, LANG_BOOT],
     ['script', {}, LANG_CHOICE]
   ],
-  /* 页头里与语言相关的标签按页面语言生成，避免英文页带着中文的
-     description / og / JSON-LD 被搜索引擎和社交卡片读到 */
   transformHead({ pageData }) {
     const path = pageData.relativePath.replace(/index\.md$/, '').replace(/\.md$/, '')
     const isEn = path === 'en/' || path.startsWith('en/')

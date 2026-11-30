@@ -1,76 +1,113 @@
 /* ---------------------------------------------------------------------------
- * TermPilot 官网设计系统
- * 近单色暖灰阶 + 一个实色强调（#1D4ED8）。层级靠排版，不靠卡片堆叠。
+ * TermPilot Official Website Design System — Obsidian Dark Precision
+ * Layered deep obsidian surfaces, hairline specular borders, sapphire & warm
+ * brass accents matching the TermPilot desktop application.
  * ------------------------------------------------------------------------- */
 
-:root {
-  /* 色板 */
-  --yc-ink-900: #1f1e1c;
-  --yc-ink-600: #55534e;
-  --yc-ink-400: #8d8b86;
-  --yc-paper: #f9f9f8;
-  --yc-paper-dim: #f1f0ee;
-  --yc-hairline: #e8e7e5;
-  --yc-hairline-strong: #d9d7d4;
-  --yc-blue-600: #1d4ed8;
-  --yc-blue-700: #1e40af;
-  --yc-blue-50: #eff4ff;
+:root,
+html.dark {
+  --yc-ink-900: #f3f6fb;
+  --yc-ink-700: #d1dae8;
+  --yc-ink-600: #96a4b8;
+  --yc-ink-400: #68778d;
+  --yc-paper: #080a0f;
+  --yc-paper-dim: #0c1018;
+  --yc-surface: #101520;
+  --yc-surface-elevated: #151c2b;
+  --yc-hairline: rgba(148, 163, 184, 0.13);
+  --yc-hairline-strong: rgba(148, 163, 184, 0.25);
+  --yc-blue-600: #60a5fa;
+  --yc-blue-700: #93c5fd;
+  --yc-blue-soft: rgba(59, 130, 246, 0.15);
+  --yc-brass: #c4a574;
+  --yc-emerald: #34d399;
 
-  /* VitePress 外壳覆写 */
+  /* VitePress shell tokens */
   --vp-c-bg: var(--yc-paper);
-  --vp-c-bg-alt: var(--yc-paper);
-  --vp-c-bg-soft: var(--yc-paper-dim);
+  --vp-c-bg-alt: var(--yc-paper-dim);
+  --vp-c-bg-elv: var(--yc-surface-elevated);
+  --vp-c-bg-soft: var(--yc-surface);
   --vp-c-divider: var(--yc-hairline);
+  --vp-c-gutter: var(--yc-hairline);
   --vp-c-text-1: var(--yc-ink-900);
   --vp-c-text-2: var(--yc-ink-600);
   --vp-c-text-3: var(--yc-ink-400);
   --vp-c-brand-1: var(--yc-blue-600);
   --vp-c-brand-2: var(--yc-blue-700);
-  --vp-c-brand-3: var(--yc-blue-600);
+  --vp-c-brand-3: #3b82f6;
+  --vp-c-brand-soft: var(--yc-blue-soft);
+  --vp-code-block-bg: #0b0f17;
+  --vp-nav-bg-color: rgba(8, 10, 15, 0.8);
+
   --vp-font-family-base:
     'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   --vp-font-family-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
 
-  /* 圆角三档 */
-  --yc-radius-s: 6px;
-  --yc-radius-m: 10px;
-  --yc-radius-l: 14px;
-
-  /* 动效体系（YunCast 同款）需要的 token，映射到上面的色板 */
-  --yc-accent: var(--yc-blue-600);
-  --yc-btn: #1f1e1c;
-  --yc-line: rgba(0, 0, 0, 0.1);
-  --yc-line-soft: rgba(0, 0, 0, 0.055);
-  --yc-line-strong: rgba(0, 0, 0, 0.16);
-  --yc-gray-50: #f9f9f8;
-  --yc-gray-100: #f4f4f3;
-  --yc-radius-xs: 4px;
+  /* Radii */
+  --yc-radius-xs: 6px;
+  --yc-radius-s: 8px;
+  --yc-radius-m: 12px;
+  --yc-radius-l: 16px;
   --yc-radius: 8px;
-  --yc-radius-lg: 10px;
-  --yc-shadow-lg:
-    0 0 0 1px rgba(0, 0, 0, 0.05),
-    0 2px 4px rgba(0, 0, 0, 0.04),
-    0 24px 48px -28px rgba(0, 0, 0, 0.12);
-  --font-display: var(--vp-font-family-base);
+  --yc-radius-lg: 14px;
 
-  /* 阴影：只表达「浮在页面上」 */
+  /* Interactive & Motion Tokens */
+  --yc-accent: #60a5fa;
+  --yc-btn: #f3f6fb;
+  --yc-btn-hover: #ffffff;
+  --yc-btn-ink: #080a0f;
+  --yc-line: rgba(148, 163, 184, 0.16);
+  --yc-line-soft: rgba(148, 163, 184, 0.09);
+  --yc-line-strong: rgba(148, 163, 184, 0.28);
+  --yc-spot-glow: rgba(96, 165, 250, 0.1);
+  --yc-code-bg: #0b0f17;
+  --yc-code-ink: #e2e8f0;
+
+  --yc-shadow-sm:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 6px 18px -6px rgba(0, 0, 0, 0.55);
   --yc-shadow:
-    0 0 0 1px rgba(31, 30, 28, 0.06),
-    0 12px 32px -12px rgba(31, 30, 28, 0.18);
+    0 0 0 1px rgba(148, 163, 184, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 44px -16px rgba(0, 0, 0, 0.72);
+  --yc-shadow-lg:
+    0 0 0 1px rgba(148, 163, 184, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 36px -10px rgba(0, 0, 0, 0.65),
+    0 44px 92px -24px rgba(0, 0, 0, 0.88);
 
-  --yc-section-y: 108px;
+  --font-display: var(--vp-font-family-base);
+  --yc-section-y: 104px;
   --yc-container: 1180px;
 }
 
 html {
   font-synthesis: none;
+  scroll-behavior: smooth;
+  color-scheme: dark;
 }
 
 body {
   background: var(--yc-paper);
+  color: var(--yc-ink-900);
 }
 
-/* 落地页占满全宽 */
+/* Frosted Obsidian Top Navbar */
+.VPNavBar {
+  backdrop-filter: saturate(160%) blur(16px);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  background-color: var(--vp-nav-bg-color) !important;
+  border-bottom: 1px solid var(--yc-hairline) !important;
+}
+.VPNavBar .divider {
+  display: none !important;
+}
+.VPSidebar {
+  background-color: var(--yc-paper-dim) !important;
+  border-right: 1px solid var(--yc-hairline) !important;
+}
+
+/* Full-bleed Landing Layout */
 body:has(.landing) .VPLocalNav {
   display: none;
 }
@@ -87,23 +124,27 @@ body:has(.landing) .VPContent .VPDoc .content {
   padding: 0 !important;
 }
 
-/* 文档排版 */
-.vp-doc h1 {
-  font-size: 32px;
-  letter-spacing: -0.01em;
-}
-
-/* 窄屏下导航标题可收缩，避免撑出横向滚动 */
+/* Navbar Title Shrink Guard */
 .VPNavBarTitle .title {
   min-width: 0;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 .VPNavBarTitle .title span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Documentation Typography & Surfaces */
+.vp-doc h1 {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
 .vp-doc h2 {
-  font-size: 24px;
+  font-size: 23px;
+  font-weight: 700;
   border-top: none;
   padding-top: 0;
   margin-top: 48px;
@@ -111,10 +152,10 @@ body:has(.landing) .VPContent .VPDoc .content {
 .vp-doc h2::before {
   content: '';
   display: block;
-  width: 32px;
+  width: 28px;
   height: 3px;
   border-radius: 2px;
-  background: var(--yc-blue-600);
+  background: var(--yc-accent);
   margin-bottom: 12px;
 }
 .vp-doc p,
@@ -123,22 +164,52 @@ body:has(.landing) .VPContent .VPDoc .content {
   line-height: 1.78;
 }
 .vp-doc table {
+  display: table;
+  width: 100%;
   font-size: 14.5px;
+  border-collapse: collapse;
+  border-radius: var(--yc-radius-s);
+  overflow: hidden;
+  border: 1px solid var(--yc-hairline);
+}
+.vp-doc th {
+  background: var(--yc-surface);
+  font-weight: 600;
+  color: var(--yc-ink-900);
+}
+.vp-doc tr:nth-child(2n) {
+  background: rgba(255, 255, 255, 0.015);
+}
+.vp-doc :not(pre) > code {
+  font-size: 0.88em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-hairline);
+  color: #cbd5e1;
+}
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--yc-hairline);
+  background: var(--yc-code-bg);
 }
 
-/* 数字用等宽变体，表格和数字条对齐 */
+/* Footer */
+.VPFooter {
+  border-top: 1px solid var(--yc-hairline) !important;
+  background: var(--yc-paper) !important;
+}
+
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
-/* 进入动效：淡入上移，IntersectionObserver 在 Home.vue 里加类 */
 @media (prefers-reduced-motion: no-preference) {
   .reveal {
     opacity: 0;
     transform: translateY(10px);
     transition:
-      opacity 0.55s ease,
-      transform 0.55s ease;
+      opacity 0.52s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.52s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .reveal.is-in {
     opacity: 1;
@@ -146,6 +217,9 @@ body:has(.landing) .VPContent .VPDoc .content {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .reveal {
     opacity: 1;
     transform: none;
@@ -157,6 +231,10 @@ body:has(.landing) .VPContent .VPDoc .content {
     --yc-section-y: 64px;
   }
   .vp-doc h1 {
-    font-size: 27px;
+    font-size: 26px;
+  }
+  .vp-doc table {
+    display: block;
+    overflow-x: auto;
   }
 }

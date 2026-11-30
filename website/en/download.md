@@ -1,26 +1,44 @@
 ---
 title: Download TermPilot
-description: Download TermPilot for Windows x64, macOS (Apple Silicon) and Linux x64. MIT licensed, packages are not code-signed.
+description: Download TermPilot v0.11.0 for Windows x64, macOS (Apple Silicon) and Linux x64. MIT licensed.
 ---
 
 # Download
 
-Current version **v0.9.1**. All packages are published on [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest); release notes are in the [changelog](/changelog).
+Current release: **v0.11.0**. All installers are published on [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest); see the [changelog](/en/changelog) for release notes.
 
-Linux x64 packages are built on Ubuntu 22.04 and require `glibc >= 2.35`; Ubuntu 22.04 / 24.04 work.
+Official Linux x64 builds target Ubuntu 22.04 (`glibc >= 2.35`) and run on Ubuntu 22.04 / 24.04 and compatible distributions.
 
-<DownloadTable version="0.9.1" />
+<DownloadTable version="0.11.0" />
 
-## Installation notes
+## Installation Notes
 
-Packages are **not code-signed**, so the system treats them as from an unknown publisher:
+Release binaries are **not code-signed**, so operating systems treat first launch as an unverified publisher:
 
-- **Windows**: in the SmartScreen prompt choose “More info → Run anyway”.
-- **macOS**: right-click the app in Finder and choose “Open” the first time. Only Apple Silicon builds are published; Intel Macs can [build from source](/guide/quickstart#从源码运行).
-- **Linux**: AppImage needs `chmod +x` before running; install the deb with `sudo dpkg -i`.
+- **Windows**: click “More info → Run anyway” in Windows SmartScreen.
+- **macOS**: right-click the app in Finder and choose “Open” on first launch. Official builds target Apple Silicon (`arm64`); Intel Macs can [build from source](/en/guide/quickstart#build-from-source).
+- **Linux**: run `chmod +x` on the AppImage (which includes embedded AppStream metadata), or install the `.deb` package via `sudo dpkg -i`.
 
-## Data and backups
+## Local Data & Backups
 
-Everything stays on your machine; there is no account system. On Windows the database is `%APPDATA%\TermPilot\termpilot.db` (SQLite, secrets encrypted with the system keychain). macOS uses `~/Library/Application Support/TermPilot/`, Linux `~/.config/TermPilot/`.
+TermPilot has no cloud account system; every configuration and encrypted credential stays on your machine:
 
-To back up, copy the whole directory. Passwords are encrypted with the local keychain, so they must be entered again on another machine; connection parameters are unaffected. On Linux without a system keychain the secrets use `local-secrets.key` in the same directory, so copy that file too.
+| Content | Windows Path |
+| --- | --- |
+| Saved connections, folders, open tabs, encrypted secrets & settings | `%APPDATA%\TermPilot\termpilot.db` |
+| Loopback `/mcp` & `/api` URLs and local Bearer token | `%APPDATA%\TermPilot\mcp.json` |
+| Captured screenshots & WebM recordings | `%APPDATA%\TermPilot\screenshots\` |
+
+macOS stores these files under `~/Library/Application Support/TermPilot/`, and Linux under `~/.config/TermPilot/`.
+
+To back up, copy the entire directory. Because secrets in `termpilot.db` are encrypted with your machine's OS keychain, moving the database to a different computer preserves all hosts, ports, jump configs and groups while requiring passwords to be entered once again. On minimal Linux desktops without a system keyring, copy `local-secrets.key` (`0600`) alongside `termpilot.db`.
+
+## Build from Source
+
+```bash
+git clone https://github.com/xy200303/termpilot.git
+cd termpilot
+npm install && npm run dev
+```
+
+Package installers for your current OS with `npm run dist:win`, `npm run dist:mac` or `npm run dist:linux`.
