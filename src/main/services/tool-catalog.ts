@@ -398,6 +398,22 @@ export function parseToolArgs(name: string, raw: Record<string, unknown>): Recor
   }
 }
 
+export function listToolsSummary(): Array<{ name: string; description: string; readOnly: boolean }> {
+  return TOOLS.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    readOnly: Boolean(tool.readOnly)
+  }))
+}
+
+export function listToolSchemas() {
+  return TOOLS.map(toolSchema)
+}
+
+export function getToolSchema(name: string) {
+  return toolSchema(findTool(name))
+}
+
 export function toolsText(): string {
   return JSON.stringify(
     TOOLS.map((tool) => ({ name: tool.name, description: tool.description })),
@@ -407,8 +423,8 @@ export function toolsText(): string {
 }
 
 export function schemaText(name?: string): string {
-  if (!name) return JSON.stringify(TOOLS.map(toolSchema), null, 2)
-  return JSON.stringify(toolSchema(findTool(name)), null, 2)
+  if (!name) return JSON.stringify(listToolSchemas(), null, 2)
+  return JSON.stringify(getToolSchema(name), null, 2)
 }
 
 function toolSchema(tool: ToolDef) {

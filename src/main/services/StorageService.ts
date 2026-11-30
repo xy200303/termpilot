@@ -34,6 +34,9 @@ export class StorageService {
   private launchApp = ''
   private launchArgs: string[] = []
   private localKey: Buffer | null = null
+  private sessionsCache: SessionConfig[] | null = null
+  private mcpCache: McpSettings | null = null
+  private auditWrites = 0
 
   constructor() {
     const dir = app.getPath('userData')
@@ -161,6 +164,11 @@ export class StorageService {
   close(): void {
     if (this.closed) return
     this.closed = true
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    } catch {
+      /* 忽略退出时检查点异常 */
+    }
     this.db.close()
   }
 
@@ -168,13 +176,16 @@ export class StorageService {
   setLaunch(appPath: string, args: string[]): void {
     this.launchApp = appPath
     this.launchArgs = args
+    this.mcpCache = null
   }
 
   list(): SessionConfig[] {
+    if (this.sessionsCache) return this.sessionsCache
     const rows = this.db
       .prepare('SELECT * FROM sessions ORDER BY created_at ASC, rowid ASC')
       .all()
-    return rows.filter((row) => row.protocol !== 'sunshine').map((row) => this.toPublic(row))
+    this.sessionsCache = rows.filter((row) => row.protocol !== 'sunshine').map((row) => this.toPublic(row))
+    return this.sessionsCache
   }
 
   /** 按主机记一句话，同一台机器上的连接共用。空备注会删掉。 */
@@ -243,6 +254,7 @@ export class StorageService {
         input.sftpMode ?? null,
         input.desktopOptions ? JSON.stringify(input.desktopOptions) : null
       )
+    this.sessionsCache = null
     const saved = this.require(id)
     return saved
   }
@@ -318,6 +330,7 @@ export class StorageService {
         desktopOptions: desktopOptions ?? null,
         id
       })
+    this.sessionsCache = null
     const saved = this.require(id)
     return saved
   }
@@ -325,6 +338,7 @@ export class StorageService {
   delete(id: string): boolean {
     this.db.prepare('DELETE FROM open_terms WHERE session_id = ?').run(id)
     const result = this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+    this.sessionsCache = null
     return result.changes > 0
   }
 
@@ -420,7 +434,7 @@ export class StorageService {
         optionalText(row.jump_username) ?? null,
         typeof row.jump_secret_encrypted === 'string' ? row.jump_secret_encrypted : null,
         typeof row.ssh_options === 'string' ? row.ssh_options : null,
-        row.protocol === 'telnet' || row.protocol === 'serial' ? row.protocol : 'ssh',
+        ['telnet', 'serial', 'rdp', 'vnc'].includes(String(row.protocol)) ? row.protocol : 'ssh',
         optionalText(row.serial_path) ?? null,
         optionalInteger(row.baud_rate) ?? null,
         optionalInteger(row.data_bits) ?? null,
@@ -429,11 +443,13 @@ export class StorageService {
         optionalText(row.sftp_mode) ?? null,
         optionalText(row.desktop_options) ?? null
       )
+    this.sessionsCache = null
     const saved = this.require(newId)
     return saved
   }
 
   getMcpSettings(): McpSettings {
+    if (this.mcpCache) return this.mcpCache
     this.db
       .prepare(
         'INSERT OR IGNORE INTO mcp_config (id, enabled, port, confirm_dangerous) VALUES (1, 0, ?, 1)'
@@ -459,6 +475,7 @@ export class StorageService {
       token,
       confirmDangerous: flag(row.confirm_dangerous)
     }
+    this.mcpCache = settings
     this.writeMcpFile(settings)
     return settings
   }
@@ -479,6 +496,11 @@ export class StorageService {
     this.db
       .prepare('INSERT INTO mcp_audit (at, tool, ok, detail) VALUES (?, ?, ?, ?)')
       .run(Date.now(), tool, ok ? 1 : 0, detail.slice(0, 500))
+    this.auditWrites += 1
+    if (this.auditWrites >= 500) {
+      this.auditWrites = 0
+      this.pruneAudit()
+    }
   }
 
   getAppearance(): Appearance {
@@ -531,6 +553,7 @@ export class StorageService {
          WHERE id = 1`
       )
       .run(input.enabled ? 1 : 0, input.port, this.encryptSecret(token) ?? null, input.confirmDangerous ? 1 : 0)
+    this.mcpCache = null
     return this.getMcpSettings()
   }
 
@@ -664,6 +687,7 @@ export class StorageService {
         {
           name: 'termpilot',
           url: `http://${settings.host}:${settings.port}/mcp`,
+          apiUrl: `http://${settings.host}:${settings.port}/api`,
           token: settings.token,
           enabled: settings.enabled,
           cli: join(app.getPath('userData'), 'bin', process.platform === 'win32' ? 'termpilot.exe' : 'termpilot'),

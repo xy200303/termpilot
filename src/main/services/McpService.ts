@@ -6,7 +6,15 @@ import { app } from 'electron'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { WebContents } from 'electron'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { parseToolArgs, schemaText, TOOLS, toolsText } from './tool-catalog'
+import {
+  getToolSchema,
+  listToolSchemas,
+  listToolsSummary,
+  parseToolArgs,
+  schemaText,
+  TOOLS,
+  toolsText
+} from './tool-catalog'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { t as mt } from '../i18n'
 import { pruneScreenshots } from './screenshotFiles'
@@ -150,6 +158,14 @@ export class McpService {
       this.modeReads.delete(id)
       settle({ id, error: mt('mcp.shutting_down') })
     }
+    for (const [id, start] of this.recordStarts) {
+      this.recordStarts.delete(id)
+      start.reject(new Error(mt('mcp.shutting_down')))
+    }
+    if (this.recording?.pendingStop) {
+      this.recording.pendingStop.reject(new Error(mt('mcp.shutting_down')))
+    }
+    this.recording = null
     const http = this.http
     this.http = null
     if (!http) return
@@ -260,9 +276,18 @@ export class McpService {
         sendJson(res, 401, rpcError('Unauthorized'))
         return
       }
-      const path = (req.url ?? '/').split('?')[0]
-      if (path === '/cli') {
-        await this.onCli(req, res)
+      const parsedUrl = new URL(req.url ?? '/', `http://${MCP_HOST}:${port}`)
+      const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/'
+
+      // 独立无状态 JSON 接口，专供本机 CLI 与后续 SDK 调用
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        await this.onApi(req, res, pathname, parsedUrl.searchParams)
+        return
+      }
+
+      // /mcp 仅承载标准 MCP Streamable HTTP 协议
+      if (pathname !== '/mcp') {
+        sendJson(res, 404, { ok: false, error: 'Not found' })
         return
       }
       if (req.method !== 'POST' && req.method !== 'GET' && req.method !== 'DELETE') {
@@ -311,13 +336,13 @@ export class McpService {
       }
       await transport.handleRequest(req, res, parsed)
     } catch (error) {
-      console.error('[TermPilot] MCP request failed:', error)
+      console.error('[TermPilot] HTTP request failed:', error)
       if (!res.headersSent) sendJson(res, 500, rpcError('Internal server error'))
     }
   }
 
   private createServer(): McpServer {
-    const server = new McpServer({ name: 'termpilot', version: '0.1.0' })
+    const server = new McpServer({ name: 'termpilot', version: app.getVersion() })
     for (const tool of TOOLS) {
       server.registerTool(
         tool.name,
@@ -569,48 +594,129 @@ export class McpService {
     }
   }
 
-  private async onCli(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (req.method !== 'POST') {
-      sendJson(res, 405, { ok: false, text: mt('mcp.err_post_only') })
-      return
-    }
-    let body: { op?: unknown; tool?: unknown; args?: unknown }
-    try {
-      body = JSON.parse((await readBody(req)) || '{}') as { op?: unknown; tool?: unknown; args?: unknown }
-    } catch {
-      sendJson(res, 400, { ok: false, text: 'Invalid JSON' })
-      return
-    }
-    if (body.op === 'tools') {
-      sendJson(res, 200, { ok: true, text: toolsText() })
-      return
-    }
-    if (body.op === 'schema') {
-      try {
-        sendJson(res, 200, { ok: true, text: schemaText(typeof body.tool === 'string' ? body.tool : undefined) })
-      } catch (error) {
-        sendJson(res, 200, { ok: false, text: error instanceof Error ? error.message : mt('mcp.failed') })
+  /**
+   * 独立无状态 HTTP JSON 接口（/api/*），供本机 CLI 与后续 SDK 调用：
+   * - GET  /api/status        运行状态与版本
+   * - GET  /api/tools         工具摘要列表（?schema=1 返回完整参数定义）
+   * - GET  /api/schema[/:name] 全部或单个工具的 JSON Schema
+   * - GET  /api/tools/:name   单个工具的 JSON Schema
+   * - POST /api/call          调用工具：{ tool, args }
+   * - POST /api/tools/:name   REST 风格调用单个工具：直接传参数对象
+   */
+  private async onApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+    query: URLSearchParams
+  ): Promise<void> {
+    const sub = pathname === '/api' ? '/' : pathname.slice('/api'.length)
+
+    if (req.method === 'GET') {
+      if (sub === '/status') {
+        const status = {
+          version: app.getVersion(),
+          mcpClients: this.transports.size,
+          connections: this.storage.list().length,
+          terminals: this.terminal.listTerms().length,
+          desktops: this.desktop.list().length
+        }
+        sendJson(res, 200, { ok: true, data: status, text: JSON.stringify(status, null, 2) })
+        return
       }
+      if (sub === '/tools') {
+        const withSchema = query.get('schema') === '1' || query.get('schema') === 'true'
+        const data = withSchema ? listToolSchemas() : listToolsSummary()
+        const text = withSchema ? schemaText() : toolsText()
+        sendJson(res, 200, { ok: true, data, text })
+        return
+      }
+      if (sub === '/schema') {
+        const name = query.get('tool')?.trim() || undefined
+        try {
+          const data = name ? getToolSchema(name) : listToolSchemas()
+          sendJson(res, 200, { ok: true, data, text: schemaText(name) })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : mt('mcp.failed')
+          sendJson(res, 404, { ok: false, error: message, text: message })
+        }
+        return
+      }
+      if (sub.startsWith('/schema/') || sub.startsWith('/tools/')) {
+        const prefix = sub.startsWith('/schema/') ? '/schema/' : '/tools/'
+        const name = decodeURIComponent(sub.slice(prefix.length)).trim()
+        try {
+          const data = getToolSchema(name)
+          sendJson(res, 200, { ok: true, data, text: schemaText(name) })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : mt('mcp.failed')
+          sendJson(res, 404, { ok: false, error: message, text: message })
+        }
+        return
+      }
+      sendJson(res, 404, { ok: false, error: 'Not found', text: 'Not found' })
       return
     }
-    if (body.op !== 'call' || typeof body.tool !== 'string' || !body.tool) {
-      sendJson(res, 400, { ok: false, text: mt('mcp.err_op') })
+
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: mt('mcp.err_post_only'), text: mt('mcp.err_post_only') })
       return
     }
-    const raw =
-      body.args && typeof body.args === 'object' && !Array.isArray(body.args)
-        ? (body.args as Record<string, unknown>)
-        : {}
+
+    let parsedBody: unknown
+    try {
+      const rawBody = await readBody(req)
+      parsedBody = rawBody ? JSON.parse(rawBody) : {}
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Invalid JSON', text: 'Invalid JSON' })
+      return
+    }
+
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+      sendJson(res, 400, { ok: false, error: mt('mcp.err_params'), text: mt('mcp.err_params') })
+      return
+    }
+
+    let toolName = ''
+    let rawArgs: Record<string, unknown> = {}
+
+    if (sub === '/call') {
+      const body = parsedBody as { tool?: unknown; args?: unknown }
+      if (typeof body.tool !== 'string' || !body.tool.trim()) {
+        sendJson(res, 400, { ok: false, error: mt('mcp.err_op'), text: mt('mcp.err_op') })
+        return
+      }
+      toolName = body.tool.trim()
+      if (body.args !== undefined) {
+        if (!body.args || typeof body.args !== 'object' || Array.isArray(body.args)) {
+          sendJson(res, 400, { ok: false, error: mt('mcp.err_params'), text: mt('mcp.err_params') })
+          return
+        }
+        rawArgs = body.args as Record<string, unknown>
+      }
+    } else if (sub.startsWith('/tools/')) {
+      toolName = decodeURIComponent(sub.slice('/tools/'.length)).trim()
+      rawArgs = parsedBody as Record<string, unknown>
+    } else {
+      sendJson(res, 404, { ok: false, error: 'Not found', text: 'Not found' })
+      return
+    }
+
     let args: Record<string, unknown>
     try {
-      args = parseToolArgs(body.tool, raw)
+      args = parseToolArgs(toolName, rawArgs)
     } catch (error) {
-      sendJson(res, 200, { ok: false, text: error instanceof Error ? error.message : mt('mcp.err_params') })
+      const message = error instanceof Error ? error.message : mt('mcp.err_params')
+      sendJson(res, 400, { ok: false, error: message, text: message })
       return
     }
-    const result = await this.run(body.tool, auditDetail(args) || body.tool, () => this.invoke(body.tool as string, args))
+
+    const result = await this.run(toolName, auditDetail(args) || toolName, () => this.invoke(toolName, args))
     const text = result.content[0]?.text ?? ''
-    sendJson(res, 200, { ok: result.isError !== true, text })
+    if (result.isError === true) {
+      sendJson(res, 200, { ok: false, error: text, text })
+      return
+    }
+    sendJson(res, 200, { ok: true, data: parseStructuredText(text), text })
   }
 
   private async connectSession(key: string): Promise<string> {
@@ -679,6 +785,18 @@ export class McpService {
     const current = this.findSession(key)
     const saved = this.storage.update(current.id, this.normalize(current, patch, false))
     if (!saved) throw new Error(mt('mcp.connection_gone'))
+    if (
+      patch.host !== undefined ||
+      patch.port !== undefined ||
+      patch.username !== undefined ||
+      patch.authType !== undefined ||
+      patch.keyPath !== undefined ||
+      patch.secret !== undefined ||
+      patch.sftpMode !== undefined
+    ) {
+      this.sftp.close(current.id)
+      this.exec2.close(current.id)
+    }
     this.publishSessions()
     return JSON.stringify(this.connectionView(saved), null, 2)
   }
@@ -771,6 +889,7 @@ export class McpService {
       this.send(IPC.mcpCloseTab, term.id)
     }
     this.sftp.close(session.id)
+    this.exec2.close(session.id)
     const desktops = this.desktop.closeSession(session.id)
     for (const viewId of desktops) this.send(IPC.mcpCloseTab, viewId)
     return mt('mcp.closed_connection', { name: session.name, terms: terms.length, desktops: desktops.length })
@@ -1327,16 +1446,23 @@ function sessionPatch(raw: Record<string, unknown>): SessionPatch {
     parity: parity as SessionPatch['parity'],
     listenPort: intArg(raw, 'listenPort'),
     sftpMode: sftpMode as SessionPatch['sftpMode'],
-    desktopOptions: isDesktopProtocol(protocol)
-      ? {
-          viewOnly: boolArg(raw, 'viewOnly'),
-          width: intArg(raw, 'width'),
-          height: intArg(raw, 'height'),
-          nativeClient: boolArg(raw, 'nativeClient'),
-          clipboard: boolArg(raw, 'clipboard'),
-          performance: desktopPerformance(raw)
-        }
-      : undefined,
+    desktopOptions:
+      isDesktopProtocol(protocol) ||
+      raw.viewOnly !== undefined ||
+      raw.width !== undefined ||
+      raw.height !== undefined ||
+      raw.nativeClient !== undefined ||
+      raw.clipboard !== undefined ||
+      raw.performance !== undefined
+        ? {
+            viewOnly: boolArg(raw, 'viewOnly'),
+            width: intArg(raw, 'width'),
+            height: intArg(raw, 'height'),
+            nativeClient: boolArg(raw, 'nativeClient'),
+            clipboard: boolArg(raw, 'clipboard'),
+            performance: desktopPerformance(raw)
+          }
+        : undefined,
     group: textArg(raw, 'group'),
     remark: textArg(raw, 'remark')
   }
@@ -1458,4 +1584,17 @@ function clipCommand(text: string, max = 16_000): string {
   const head = Math.floor(max / 2)
   const tail = max - head
   return mt('mcp.clip_middle', { head: text.slice(0, head), tail: text.slice(-tail) })
+}
+
+/** 工具输出本就是合法 JSON 时直接解析进 data，供 SDK 免二次反序列化读取。 */
+function parseStructuredText(text: string): unknown {
+  const trimmed = text.trim()
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      return JSON.parse(trimmed)
+    } catch {
+      /* 非 JSON 文本原样包装 */
+    }
+  }
+  return { message: text }
 }

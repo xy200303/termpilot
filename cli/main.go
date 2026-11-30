@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,19 +19,21 @@ import (
 )
 
 const helpText = `用法:
+  termpilot status
   termpilot tools
   termpilot schema [工具名]
   termpilot call <工具名> ['<JSON>']
   termpilot call <工具名> --json-stdin
   termpilot call <工具名> --json-file <路径>
 
-窗口没开时，这条命令会先启动 TermPilot，再把调用送进已经开着的窗口。
-命令自己读取本机配置，不用把令牌贴出来。工具和参数与窗口里的 MCP 是同一份。
+窗口没开时，这条命令会先启动 TermPilot，再通过本机 /api 接口调用已打开的窗口。
+命令自己读取本机配置，不用把令牌贴出来。工具定义与窗口内的 MCP 完全一致。
 
-加 --json 时，结果是一行 {"ok":true,"text":"..."}，中文写成 \u 转义。
+加 --json 时，结果是一行 JSON（{"ok":true,"data":...,"text":"..."}），中文写成 \u 转义。
 参数很长时可以写进文件，用 --json-file，或从标准输入传，用 --json-stdin。
 
 例子:
+  termpilot status
   termpilot tools
   termpilot schema term_exec
   termpilot call term_list
@@ -42,6 +45,7 @@ const helpText = `用法:
 type endpoint struct {
 	Host    string
 	Port    string
+	APIURL  string
 	Token   string
 	Enabled bool
 	App     string
@@ -50,6 +54,7 @@ type endpoint struct {
 
 type stored struct {
 	URL     string   `json:"url"`
+	APIURL  string   `json:"apiUrl"`
 	Token   string   `json:"token"`
 	Enabled *bool    `json:"enabled"`
 	App     string   `json:"app"`
@@ -62,8 +67,10 @@ type launchFile struct {
 }
 
 type result struct {
-	OK   bool   `json:"ok"`
-	Text string `json:"text"`
+	OK    bool   `json:"ok"`
+	Data  any    `json:"data,omitempty"`
+	Text  string `json:"text"`
+	Error string `json:"error,omitempty"`
 }
 
 type parsedArgs struct {
@@ -83,7 +90,7 @@ func main() {
 	}
 	code := 0
 	if err := run(); err != nil && !errors.Is(err, errSilent) {
-		emit(jsonMode, result{OK: false, Text: err.Error()})
+		emit(jsonMode, result{OK: false, Text: err.Error(), Error: err.Error()})
 		code = 1
 	} else if err != nil {
 		code = 1
@@ -106,14 +113,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"op": parsed.op}
-	if parsed.tool != "" {
-		body["tool"] = parsed.tool
+
+	var res result
+	switch parsed.op {
+	case "status":
+		res, err = get(cfg, "/status")
+	case "tools":
+		res, err = get(cfg, "/tools")
+	case "schema":
+		if parsed.tool != "" {
+			res, err = get(cfg, "/schema/"+url.PathEscape(parsed.tool))
+		} else {
+			res, err = get(cfg, "/schema")
+		}
+	case "call":
+		res, err = post(cfg, "/call", map[string]any{
+			"tool": parsed.tool,
+			"args": parsed.args,
+		})
+	default:
+		return errors.New("不支持的子命令")
 	}
-	if parsed.args != nil {
-		body["args"] = parsed.args
-	}
-	res, err := post(cfg, body)
 	if err != nil {
 		return err
 	}
@@ -152,6 +172,10 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 	if len(rest) == 0 || rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h" {
 		return nil, nil
 	}
+	if rest[0] == "status" {
+		parsed.op = "status"
+		return parsed, nil
+	}
 	if rest[0] == "tools" {
 		parsed.op = "tools"
 		return parsed, nil
@@ -164,7 +188,7 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		return parsed, nil
 	}
 	if rest[0] != "call" {
-		return nil, errors.New("用法: termpilot tools | schema [工具名] | call <工具名> [--json-stdin | --json-file 路径]")
+		return nil, errors.New("用法: termpilot status | tools | schema [工具名] | call <工具名> [--json-stdin | --json-file 路径]")
 	}
 	if len(rest) < 2 || strings.HasPrefix(rest[1], "--") {
 		return nil, errors.New("用法: termpilot call <工具名> [--json-stdin | --json-file 路径]")
@@ -296,18 +320,34 @@ func readEndpoint() (*endpoint, error) {
 	if err := json.Unmarshal(buf, &data); err != nil {
 		return nil, errors.New("TermPilot 配置不完整，请先打开一次窗口。")
 	}
-	if data.URL == "" || data.Token == "" {
+	rawURL := strings.TrimSpace(data.APIURL)
+	if rawURL == "" {
+		rawURL = strings.TrimSpace(data.URL)
+	}
+	if rawURL == "" || data.Token == "" {
 		return nil, errors.New("TermPilot 配置不完整，请先打开一次窗口。")
 	}
-	host, port, err := splitURL(data.URL)
+	host, port, err := splitURL(rawURL)
 	if err != nil {
 		return nil, err
+	}
+	apiURL := strings.TrimRight(strings.TrimSpace(data.APIURL), "/")
+	if apiURL == "" {
+		apiURL = fmt.Sprintf("http://%s/api", net.JoinHostPort(host, port))
 	}
 	enabled := true
 	if data.Enabled != nil {
 		enabled = *data.Enabled
 	}
-	return &endpoint{Host: host, Port: port, Token: data.Token, Enabled: enabled, App: data.App, Args: data.Args}, nil
+	return &endpoint{
+		Host:    host,
+		Port:    port,
+		APIURL:  apiURL,
+		Token:   data.Token,
+		Enabled: enabled,
+		App:     data.App,
+		Args:    data.Args,
+	}, nil
 }
 
 func splitURL(raw string) (string, string, error) {
@@ -370,25 +410,44 @@ func launchTarget(cfg *endpoint) (string, []string) {
 }
 
 func reachable(cfg *endpoint) bool {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, cfg.Port), 300*time.Millisecond)
+	req, err := http.NewRequest(http.MethodGet, cfg.APIURL+"/status", nil)
 	if err != nil {
 		return false
 	}
-	_ = conn.Close()
-	return true
+	req.Host = net.JoinHostPort(cfg.Host, cfg.Port)
+	req.Header.Set("authorization", "Bearer "+cfg.Token)
+	client := &http.Client{Timeout: 400 * time.Millisecond, Transport: &http.Transport{Proxy: nil}}
+	res, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = res.Body.Close()
+	return res.StatusCode == http.StatusOK
 }
 
-func post(cfg *endpoint, body map[string]any) (result, error) {
+func get(cfg *endpoint, subPath string) (result, error) {
+	req, err := http.NewRequest(http.MethodGet, cfg.APIURL+subPath, nil)
+	if err != nil {
+		return result{}, err
+	}
+	return doRequest(cfg, req)
+}
+
+func post(cfg *endpoint, subPath string, body map[string]any) (result, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return result{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s/cli", net.JoinHostPort(cfg.Host, cfg.Port)), bytes.NewReader(payload))
+	req, err := http.NewRequest(http.MethodPost, cfg.APIURL+subPath, bytes.NewReader(payload))
 	if err != nil {
 		return result{}, err
 	}
-	req.Host = net.JoinHostPort(cfg.Host, cfg.Port)
 	req.Header.Set("content-type", "application/json")
+	return doRequest(cfg, req)
+}
+
+func doRequest(cfg *endpoint, req *http.Request) (result, error) {
+	req.Host = net.JoinHostPort(cfg.Host, cfg.Port)
 	req.Header.Set("authorization", "Bearer "+cfg.Token)
 	client := &http.Client{Timeout: 130 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	res, err := client.Do(req)
@@ -408,6 +467,9 @@ func post(cfg *endpoint, body map[string]any) (result, error) {
 		}
 		return result{}, errors.New(text)
 	}
+	if out.Text == "" && out.Error != "" {
+		out.Text = out.Error
+	}
 	return out, nil
 }
 
@@ -417,7 +479,11 @@ func emit(jsonMode bool, res result) {
 		return
 	}
 	if !res.OK {
-		fmt.Fprintln(os.Stderr, res.Text)
+		msg := res.Text
+		if msg == "" {
+			msg = res.Error
+		}
+		fmt.Fprintln(os.Stderr, msg)
 		return
 	}
 	text := res.Text
