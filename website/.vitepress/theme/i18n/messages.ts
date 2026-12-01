@@ -3,7 +3,7 @@
 export const messages = {
   'zh-CN': {
     home: {
-      announcement: '三栏式深色工作台、连接地址隐私脱敏与独立 /api 接口上线',
+      announcement: '原生跳板机参数、递归批量 SFTP、后台 exec 作业托管与逻辑列宽锁定上线',
       hero: {
         lines: ['你的终端，', '助手可以接着用。'],
         sub: '将 SSH、Telnet、串口终端与内嵌 VNC、RDP 远程桌面收进同一个桌面窗口。用户在窗口内完成登录后，AI 助手通过本机 /mcp 与 /api 接口直接复用同一条会话或桌面画面——登录凭据始终留在本机。',
@@ -269,6 +269,14 @@ export const messages = {
       ],
       changelog: [
         {
+          version: '0.11.1',
+          items: [
+            'connection_create 与 connection_update 原生支持跳板机（jump、jumpConnection、reuseTargetSecret 与多跳），无跳板密码时自动回退私钥',
+            'sftp_upload 与 sftp_download 支持目录递归与批量队列传输；term_exec 新增原生后台作业托管、超时转后台与增量拉取',
+            '合成模式 term_screenshot 支持离屏渲染免受弹窗遮挡；term_update、term_pty 与 term_screenshot 支持 cols 逻辑列宽锁定'
+          ]
+        },
+        {
           version: '0.11.0',
           items: [
             '侧边栏升级为三栏式布局（连接管理 / 远程文件 / Agent 协同），支持自定义文件夹分组与主机地址一键隐私脱敏',
@@ -282,12 +290,6 @@ export const messages = {
             '内嵌 RDP 切换为 Devolutions 官方 IronRDP web-client 构建产物，解决 xrdp 0.9.x 白屏与画面撕裂',
             'RDP 下非 ASCII 文本自动改走远端剪贴板粘贴，支持断线自动退避重连',
             '新增 desktop_close 工具并在关闭桌面标签时彻底释放内存，工具总数扩充至 36 个'
-          ]
-        },
-        {
-          version: '0.9.1',
-          items: [
-            'Linux AppImage 安装包内置 AppStream 元数据，桌面应用目录可直接读取名称、分类、截图与许可证'
           ]
         }
       ],
@@ -350,7 +352,7 @@ export const messages = {
   },
   en: {
     home: {
-      announcement: 'Dark 3-column workspace, host privacy masking & standalone /api CLI now live',
+      announcement: 'Native ProxyJump API, recursive batch SFTP, background term_exec jobs & cols locking',
       hero: {
         lines: ['Terminals and desktops,', 'ready for your agent.'],
         sub: 'TermPilot brings SSH, Telnet and serial terminals together with embedded VNC and RDP desktops in one window. Sign in yourself, then let your AI agent continue on the exact same session via local /mcp and /api — while secrets never leave your machine.',
@@ -616,6 +618,14 @@ export const messages = {
       ],
       changelog: [
         {
+          version: '0.11.1',
+          items: [
+            'Added native ProxyJump parameters to connection_create and connection_update (jump, jumpConnection, reuseTargetSecret and multi-hop) with private-key fallback',
+            'Added recursive directory and batch queue transfers to SFTP, plus native background job hosting, promoteOnTimeout and incremental polling in term_exec',
+            'Upgraded compose-mode term_screenshot to render offscreen without modal occlusion, and added logical cols width locking (40–300) for wide tables'
+          ]
+        },
+        {
           version: '0.11.0',
           items: [
             'Redesigned 3-column workspace (Connections / Remote Files / Agent Hub) with custom folders and one-click host privacy masking',
@@ -629,12 +639,6 @@ export const messages = {
             'Replaced community ironrdp-wasm with Devolutions official IronRDP web-client, fixing xrdp 0.9.x blank screens and tearing',
             'Added automatic remote clipboard paste for non-ASCII RDP input and exponential-backoff session reconnect',
             'Added desktop_close and full memory reclamation when closing desktop tabs (36 total tools)'
-          ]
-        },
-        {
-          version: '0.9.1',
-          items: [
-            'Embedded AppStream metadata inside Linux AppImage builds for native Linux software catalog integration'
           ]
         }
       ],

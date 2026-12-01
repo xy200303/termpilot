@@ -5,11 +5,11 @@ description: TermPilot 三端安装包下载：Windows x64、macOS（Apple Silic
 
 # 下载
 
-当前版本 **v0.11.0**。所有安装包发布于 [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest)，变更记录见[更新日志](/changelog)。
+当前版本 **v0.11.1**。所有安装包发布于 [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest)，变更记录见[更新日志](/changelog)。
 
 官方 Linux x64 安装包在 Ubuntu 22.04 上构建，要求 `glibc >= 2.35`，兼容 Ubuntu 22.04 / 24.04 及同代发行版。
 
-<DownloadTable version="0.11.0" />
+<DownloadTable version="0.11.1" />
 
 ## 安装说明
 

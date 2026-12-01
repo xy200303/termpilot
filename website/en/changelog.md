@@ -7,6 +7,14 @@ description: Recent TermPilot release notes synchronized with CHANGELOG.md.
 
 This page summarizes the three most recent releases. Full release history is available in [CHANGELOG.md](https://github.com/xy200303/termpilot/blob/main/CHANGELOG.md). Release binaries are not code-signed.
 
+## 0.11.1
+
+- Added native ProxyJump support to `connection_create` and `connection_update`: supports a `jump` object, `jumpConnection` cascading over an existing saved connection, `reuseTargetSecret` for shared dynamic credentials and `extraJumps` multi-hop chains, falling back to private-key auth when a jump hop has no password and the target uses key auth.
+- Updated compose-mode rendering for `term_screenshot`: respects the "Compose screenshots" toggle in Settings and renders offscreen directly from the terminal buffer whenever compose mode is enabled or `compose=true` is passed, without forcing a tab switch or being occluded by open modals.
+- Added recursive directory and batch queue transfers to `sftp_upload` and `sftp_download`: supports `recursive: true` and an `items` transfer array, auto-creating missing directories while enforcing the 512 MB per-file limit.
+- Added native background job hosting to `term_exec`: supports `background: true` to return a `jobId` immediately, `promoteOnTimeout: true` to promote long commands to the background on timeout, plus incremental polling, wait-polling, termination and job listing by `jobId`.
+- Added logical terminal column-width locking: `term_update`, `term_pty` and `term_screenshot` accept `cols` (40–300) to avoid line wrapping on wide tables, with `0` restoring automatic fit to the window.
+
 ## 0.11.0
 
 - Redesigned the sidebar into a 3-column layout (permanent narrow activity rail + collapsible drawer covering Connections, Remote Files and Agent Hub), with custom folder groups, context-menu group assignment, connection cloning and compact window count pills.
@@ -22,9 +30,5 @@ This page summarizes the three most recent releases. Full release history is ava
 - Added automatic clipboard paste fallback for non-ASCII RDP text input and exponential-backoff session reconnect.
 - Added `desktop_close` and ensured `connection_close` closes desktop tabs and reclaims renderer/GPU memory, bringing total MCP tools to 36.
 - Pruned native build intermediates from packaged resources.
-
-## 0.9.1
-
-- Embedded AppStream metadata inside Linux AppImage packages so Linux software catalogs can index the application name, summary, screenshots and MIT license directly.
 
 [Go to Downloads](/en/download)

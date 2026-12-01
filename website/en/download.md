@@ -1,15 +1,15 @@
 ---
 title: Download TermPilot
-description: Download TermPilot v0.11.0 for Windows x64, macOS (Apple Silicon) and Linux x64. MIT licensed.
+description: Download TermPilot v0.11.1 for Windows x64, macOS (Apple Silicon) and Linux x64. MIT licensed.
 ---
 
 # Download
 
-Current release: **v0.11.0**. All installers are published on [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest); see the [changelog](/en/changelog) for release notes.
+Current release: **v0.11.1**. All installers are published on [GitHub Releases](https://github.com/xy200303/termpilot/releases/latest); see the [changelog](/en/changelog) for release notes.
 
 Official Linux x64 builds target Ubuntu 22.04 (`glibc >= 2.35`) and run on Ubuntu 22.04 / 24.04 and compatible distributions.
 
-<DownloadTable version="0.11.0" />
+<DownloadTable version="0.11.1" />
 
 ## Installation Notes
 

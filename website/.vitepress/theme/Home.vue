@@ -7,7 +7,7 @@ import ProductStage from './components/ProductStage.vue'
 import SignalStrip from './components/SignalStrip.vue'
 import { initSmoothScroll, prefersReduced, hasFinePointer, loadMotion } from './motion/engine'
 
-const VERSION = '0.11.0'
+const VERSION = '0.11.1'
 const REPO = 'https://github.com/xy200303/termpilot'
 const RELEASE_TAG = `${REPO}/releases/tag/v${VERSION}`
 const DL = `${REPO}/releases/latest/download`
