@@ -138,9 +138,9 @@ TermPilot exposes **36 tools across 7 families**. Tool calls address resources s
 
 | Tool | Description |
 | --- | --- |
-| `connection_create` | Save a new SSH, Telnet, serial, VNC or RDP connection (secrets encrypted locally); returns a `conn-*` ID |
-| `connection_list` | List saved connections without secrets, including `protocol` and `capabilities` |
-| `connection_update` | Update connection parameters or write a remark |
+| `connection_create` | Save a new SSH, Telnet, serial, VNC or RDP connection with optional ProxyJump (`jump`, `jumpConnection`, `reuseTargetSecret`, `extraJumps`); returns a `conn-*` ID |
+| `connection_list` | List saved connections without secrets, including `protocol`, `capabilities` and jump metadata |
+| `connection_update` | Update connection parameters, ProxyJump settings or remarks |
 | `connection_delete` | Delete a connection, close its tabs and release pooled SSH sessions |
 | `connection_open` | Open a saved `conn-*` connection and return its `term-*` or `view-*` ID |
 | `connection_close` | Close all terminals, desktop tabs and file channels belonging to a connection |
@@ -150,14 +150,14 @@ TermPilot exposes **36 tools across 7 families**. Tool calls address resources s
 
 | Tool | Description |
 | --- | --- |
-| `term_exec` | Run non-interactive commands on an isolated SSH exec channel; returns split `stdout`/`stderr`, `exitCode`, `duration`, `timedOut` and `truncated`. Supports persistent `session`, `prelude`, `timeout` (up to 3600s) and `maxBytes` |
-| `term_pty` | Send a command into an open shared terminal and return newly rendered output once the prompt returns |
+| `term_exec` | Run commands on an isolated SSH exec channel with split `stdout`/`stderr`, real `exitCode`, named `session`, `prelude`, plus native background jobs (`background`, `promoteOnTimeout`, `jobId` incremental poll/wait/kill/list) |
+| `term_pty` | Send a command into an open shared terminal (optionally locking `cols` for wide tables) and return newly rendered output |
 | `term_list` | List open terminals with `term-*` ID, connection, status and remark |
 | `term_write` | Send keystrokes (`up`, `down`, `enter`, `ctrl-c`, etc.) or raw text into a PTY |
 | `term_lines` | Read terminal buffer lines by range (or current viewport when omitted) |
-| `term_screenshot` | Capture the current viewport, specific `startLine`–`endLine` range or full scrollback (`scope=buffer`) |
+| `term_screenshot` | Capture the viewport, line range or full scrollback (`scope=buffer`); respects Settings' Compose switch (`compose=true` renders offscreen unaffected by modals/background tabs, `cols` sets temporary width) |
 | `term_reconnect` | Reconnect a dropped terminal in place while preserving its ID, remark and scrollback |
-| `term_update` | Update a terminal's remark |
+| `term_update` | Update a terminal's remark and/or lock logical column width (`cols`, `0` restores auto-fit) |
 | `term_close` | Close a terminal tab |
 | `term_open_local` | Open a local system shell tab |
 
@@ -167,8 +167,8 @@ TermPilot exposes **36 tools across 7 families**. Tool calls address resources s
 | --- | --- |
 | `sftp_list` | List remote directory entries |
 | `sftp_mkdir` | Create a remote directory |
-| `sftp_upload` | Upload a local file (`<= 512 MB`) to the remote host |
-| `sftp_download` | Download a remote file (`<= 512 MB`) to the local machine |
+| `sftp_upload` | Upload a local file, recursive directory (`recursive=true`) or batch `items` queue (`<= 512 MB` per file) |
+| `sftp_download` | Download a remote file, recursive directory (`recursive=true`) or batch `items` queue (`<= 512 MB` per file) |
 | `sftp_rename` | Rename or move a remote path |
 | `sftp_remove` | Delete a remote file or directory (pauses for user confirmation in window) |
 

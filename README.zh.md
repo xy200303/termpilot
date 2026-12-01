@@ -138,9 +138,9 @@ termpilot call term_exec --json-file args.json --json
 
 | 工具 | 说明 |
 | --- | --- |
-| `connection_create` | 新建并保存 SSH、Telnet、串口、VNC 或 RDP 连接（口令与私钥口令在本机加密存储），返回 `conn-*` 编号 |
-| `connection_list` | 列出已保存连接（不含口令），返回 `protocol` 与 `capabilities` |
-| `connection_update` | 修改连接配置参数或写入连接备注 |
+| `connection_create` | 新建并保存 SSH、Telnet、串口、VNC 或 RDP 连接，原生支持跳板机（`jump`、`jumpConnection`、`reuseTargetSecret`、`extraJumps`），返回 `conn-*` 编号 |
+| `connection_list` | 列出已保存连接（不含口令），返回 `protocol`、`capabilities` 与跳板信息 |
+| `connection_update` | 修改连接参数、跳板配置或写入连接备注 |
 | `connection_delete` | 删除连接，同时关闭关联标签并释放共享 SSH 连接池引用 |
 | `connection_open` | 按 `conn-*` 编号打开连接，返回对应的 `term-*` 或 `view-*` 编号 |
 | `connection_close` | 关闭指定连接下的全部终端标签、桌面标签与文件通道 |
@@ -150,14 +150,14 @@ termpilot call term_exec --json-file args.json --json
 
 | 工具 | 说明 |
 | --- | --- |
-| `term_exec` | 通过独立 SSH exec 通道执行命令，不占用终端画面且支持并发；返回分流的 `stdout` / `stderr`、`exitCode`、`duration`、`timedOut` 与 `truncated`，支持同名 `session` 环境延续、`prelude` 前置脚本、`timeout`（上限 3600 秒）与 `maxBytes` |
-| `term_pty` | 向已打开的共享终端输入命令，等待提示符返回后输出新增终端画面文本 |
+| `term_exec` | 通过独立 SSH exec 通道并发执行命令，支持 `stdout`/`stderr` 分流、协议级 `exitCode`、同名 `session`、`prelude`，并原生支持后台作业托管（`background`、`promoteOnTimeout`、`jobId` 增量轮询/等待/中止/列表） |
+| `term_pty` | 向已打开的共享终端输入命令（可选传 `cols` 锁定宽表格列宽），等待提示符返回后输出新增画面 |
 | `term_list` | 列出当前打开的全部终端及其编号、连接状态与备注 |
 | `term_write` | 向终端发送方向键、回车、`ctrl-c` 等按键组合或原始文本 |
 | `term_lines` | 按行号区间读取终端缓冲（省略行号时读取当前屏幕） |
-| `term_screenshot` | 截取当前屏幕、指定行区间或整段滚动历史（`scope=buffer`） |
+| `term_screenshot` | 截取当前屏幕、指定行区间或整段滚动历史（`scope=buffer`）；遵循设置里的「合成截图」开关（`compose=true` 离屏合成不受弹窗或后台标签遮挡，支持 `cols` 临时列宽） |
 | `term_reconnect` | 断线后原地重连同一扇终端，保留原有编号、备注与历史画面 |
-| `term_update` | 更新终端备注信息 |
+| `term_update` | 更新终端备注和/或锁定逻辑列宽（`cols`，`0` 恢复自适应） |
 | `term_close` | 关闭指定终端标签 |
 | `term_open_local` | 新建一扇本机系统终端标签 |
 
@@ -167,8 +167,8 @@ termpilot call term_exec --json-file args.json --json
 | --- | --- |
 | `sftp_list` | 列出远程目录内容 |
 | `sftp_mkdir` | 创建远程目录 |
-| `sftp_upload` | 上传本机文件到远程主机（单文件上限 `512 MB`） |
-| `sftp_download` | 下载远程文件到本机（单文件上限 `512 MB`） |
+| `sftp_upload` | 上传单个本机文件、递归目录（`recursive=true`）或 `items` 批量队列至远端（单文件上限 `512 MB`） |
+| `sftp_download` | 下载单个远端文件、递归目录（`recursive=true`）或 `items` 批量队列至本机（单文件上限 `512 MB`） |
 | `sftp_rename` | 重命名或移动远程文件与目录 |
 | `sftp_remove` | 删除远程文件或目录（执行前在窗口内暂停并等待用户确认） |
 

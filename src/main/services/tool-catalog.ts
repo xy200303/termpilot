@@ -26,6 +26,46 @@ const sessionFields: ZodRawShape = {
     .string()
     .optional()
     .describe('Password or key passphrase. Stored encrypted and never returned; leave empty to keep the current one'),
+  jump: z
+    .object({
+      host: z.string().describe('Jump host address; pass empty string to clear the jump host'),
+      port: z.number().int().min(1).max(65535).optional().describe('Jump host SSH port, default 22'),
+      username: z.string().optional().describe('Jump host username; defaults to the target username'),
+      secret: z
+        .string()
+        .optional()
+        .describe('Jump host password. Stored encrypted locally and never returned; leave empty to keep current'),
+      reuseTargetSecret: z
+        .boolean()
+        .optional()
+        .describe('When true, reuses the target connection secret for the jump host (ideal for shared dynamic passwords)')
+    })
+    .nullable()
+    .optional()
+    .describe('Forward SSH jump host (ProxyJump / ssh -J). Pass null or { host: "" } to clear'),
+  jumpConnection: z
+    .string()
+    .optional()
+    .describe('Forward SSH only: reuse an existing saved SSH connection (conn- id) as the jump host, copying its host, port, username and encrypted secret'),
+  jumpHost: z.string().optional().describe('Flat alias for jump.host (empty string clears the jump host)'),
+  jumpPort: z.number().int().min(1).max(65535).optional().describe('Flat alias for jump.port, default 22'),
+  jumpUsername: z.string().optional().describe('Flat alias for jump.username'),
+  jumpSecret: z.string().optional().describe('Flat alias for jump.secret; stored encrypted locally and never returned'),
+  reuseTargetSecret: z
+    .boolean()
+    .optional()
+    .describe('Flat alias for jump.reuseTargetSecret: reuse target secret as jumpSecret'),
+  extraJumps: z
+    .array(
+      z.object({
+        host: z.string().describe('Additional intermediate jump host'),
+        port: z.number().int().min(1).max(65535).optional().describe('Port, default 22'),
+        username: z.string().optional().describe('Username; defaults to target username')
+      })
+    )
+    .max(5)
+    .optional()
+    .describe('Additional hops after the primary jump host for multi-hop SSH'),
   serialPath: z.string().optional().describe('Serial device path (protocol = serial), e.g. COM3 or /dev/ttyUSB0. Use serial_list to see local ports first'),
   baudRate: z.number().int().optional().describe('Serial baud rate, default 115200'),
   dataBits: z.number().int().min(5).max(8).optional().describe('Serial data bits, default 8'),
@@ -111,32 +151,59 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: 'term_exec',
     description:
-      'Default tool for running commands (formerly term_exec2). Runs on a separate exec channel without occupying the terminal, can run concurrently, and needs no open terminal. Returns JSON: stdout and stderr separately, both raw byte streams (no wrapping, no echo, no ANSI); exitCode comes from protocol events; plus duration (seconds), timedOut and truncated. The command is passed to remote bash (or sh) as-is; multi-line, heredoc and quoting are supported, so do not escape it yourself. Reusing the same session name carries cd and export across calls (stored under ~/.cache/termpilot/exec/ on the remote); omit it for a fresh environment each time. prelude is injected before every run. Use term_pty for interactive work, TUIs, or when you need the terminal picture or a screenshot.',
+      'Default tool for running commands on a separate SSH exec channel (concurrent, raw split stdout/stderr, real protocol exitCode, no open terminal required). Supports persistent named session (carries cd/export), prelude setup, and native background job hosting: pass background=true to start long builds/benchmarks immediately and get a jobId, or promoteOnTimeout=true to auto-promote on timeout instead of killing the channel. Poll incremental output with jobId (optionally with wait seconds), stop with jobAction="kill", or list jobs with jobAction="list".',
     input: {
-      connection: connId,
-      command: z.string().describe('Command to run; passed to the remote script as-is, no escaping needed'),
+      connection: connId.optional().describe('Connection id (conn-). Required when running a new command; optional for jobId/list'),
+      command: z.string().optional().describe('Command to run as-is in remote bash/sh (omit when querying/killing/listing jobs)'),
       session: z.string().optional().describe('Environment session name. With it, cd and export carry across calls with the same name; omit for a fresh environment each time'),
-      prelude: z.string().optional().describe('Snippet injected before each run, e.g. sourcing an environment script. Put fixed environment setup here'),
+      prelude: z.string().optional().describe('Snippet injected before each run, e.g. sourcing an environment script'),
       timeout: z
         .number()
         .int()
         .min(1)
         .max(3600)
         .optional()
-        .describe('Seconds to wait, default 20. When it expires the channel is closed (timedOut is true) and whatever arrived is returned; the remote process may be killed. Increase it for long-running commands.'),
+        .describe('Seconds to wait for synchronous commands, default 20'),
       maxBytes: z
         .number()
         .int()
         .min(1000)
         .max(1_000_000)
         .optional()
-        .describe('Maximum characters returned for stdout and stderr each, default 50000. When exceeded, the beginning and end are kept and truncated is true')
+        .describe('Maximum characters returned for stdout and stderr each, default 50000'),
+      background: z
+        .boolean()
+        .optional()
+        .describe('Start the command asynchronously in the background and return { jobId, running: true } immediately'),
+      promoteOnTimeout: z
+        .boolean()
+        .optional()
+        .describe('When true, if timeout expires while still running, keep the process alive and return jobId instead of killing it'),
+      jobId: z
+        .string()
+        .optional()
+        .describe('Background job id (job-...) returned by term_exec to poll incremental output or kill'),
+      jobAction: z
+        .enum(['poll', 'kill', 'list'])
+        .optional()
+        .describe('Job control action: poll (default when jobId is given), kill (terminate jobId), or list (list active/recent jobs)'),
+      wait: z
+        .number()
+        .int()
+        .min(0)
+        .max(60)
+        .optional()
+        .describe('Seconds to wait for job completion when polling jobId (0–60, default 0)'),
+      full: z
+        .boolean()
+        .optional()
+        .describe('When polling jobId, return the entire buffered output instead of incremental delta since last poll')
     }
   },
   {
     name: 'term_pty',
     description:
-      'Type a command into an opened terminal (formerly term_exec). Waits until it finishes (the prompt returns) and returns only the new output; POSIX shells also report the exit code. Output is what the terminal renders: echoed, wrapped to the window width, possibly coloured; do not parse it in programs — use term_exec for that. If it is still running at timeout, returns what has arrived so far and the command keeps running remotely. Do not use it while menus, installers or TUIs are running; use term_write instead. Stop a foreground command with term_write and keys ["ctrl-c"].',
+      'Type a command into an opened terminal (formerly term_exec). Waits until it finishes (the prompt returns) and returns only the new output; POSIX shells also report the exit code. Output is what the terminal renders: echoed, wrapped to the window width, possibly coloured; do not parse it in programs — use term_exec for that. Pass cols (e.g. 140) to lock a wide logical width before running tables; pass cols=0 to unlock back to auto-fit. If it is still running at timeout, returns what has arrived so far and the command keeps running remotely. Do not use it while menus, installers or TUIs are running; use term_write instead. Stop a foreground command with term_write and keys ["ctrl-c"].',
     input: {
       termId,
       command: z.string().describe('Command to run; a trailing newline is added when missing'),
@@ -146,7 +213,14 @@ export const TOOLS: readonly ToolDef[] = [
         .min(1)
         .max(3600)
         .optional()
-        .describe('Seconds this call waits, default 20. It is not a deadline for the command: if the prompt has not returned, what arrived is returned and the command keeps running remotely. Increase it for long-running commands.')
+        .describe('Seconds this call waits, default 20. It is not a deadline for the command: if the prompt has not returned, what arrived is returned and the command keeps running remotely. Increase it for long-running commands.'),
+      cols: z
+        .number()
+        .int()
+        .min(0)
+        .max(300)
+        .optional()
+        .describe('Optional logical column width (40–300) locked before running the command so wide tables do not wrap; pass 0 to restore auto-fit')
     }
   },
   {
@@ -173,8 +247,19 @@ export const TOOLS: readonly ToolDef[] = [
   },
   {
     name: 'term_update',
-    description: 'Write a note on an opened terminal so you can recognise it later. The id does not change.',
-    input: { termId, remark: z.string().describe('What this terminal is doing. Empty string clears it') }
+    description:
+      'Update an opened terminal: write a remark to recognise it later, and/or lock its logical column width (cols, 40–300) so wide tables do not wrap in PTY output or screenshots. Pass cols=0 to restore auto-fit. The id does not change.',
+    input: {
+      termId,
+      remark: z.string().optional().describe('What this terminal is doing. Empty string clears it'),
+      cols: z
+        .number()
+        .int()
+        .min(0)
+        .max(300)
+        .optional()
+        .describe('Lock logical terminal columns (40–300) to prevent line wrapping; pass 0 to restore auto-fit')
+    }
   },
   {
     name: 'term_open_local',
@@ -189,12 +274,23 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: 'term_screenshot',
     description:
-      'Capture the terminal screen. PTY terminals only. Defaults to the current screen; scope=buffer stitches the whole scrollback into one long image. With startLine and endLine (both inclusive, 0 is the oldest line) only that range is returned, already cropped. About 20 screens per call; longer ranges keep the tail and report the total buffer and the captured lines. Find line numbers with term_lines. With "compose" enabled in Settings, images are stitched from the buffer without scrolling the view; otherwise the visible screen is captured.',
+      'Capture the terminal screen. PTY terminals only. Defaults to the current screen; scope=buffer stitches the whole scrollback into one long image. With startLine and endLine (both inclusive, 0 is the oldest line) only that range is returned, already cropped. About 20 screens per call; longer ranges keep the tail and report the total buffer and the captured lines. Find line numbers with term_lines. Follows the "Compose screenshots" toggle in Settings by default; pass compose=true to render offscreen directly from the terminal buffer (unaffected by open dialogs/modals or background tabs), or compose=false to capture the visible viewport.',
     readOnly: true,
     images: 'always',
     input: {
       ...lineFields,
-      scope: z.enum(['viewport', 'buffer']).optional().describe('viewport captures the current screen (default); buffer captures the whole scrollback')
+      scope: z.enum(['viewport', 'buffer']).optional().describe('viewport captures the current screen (default); buffer captures the whole scrollback'),
+      compose: z
+        .boolean()
+        .optional()
+        .describe('Override the Settings "Compose screenshots" switch for this call. true renders offscreen from the xterm buffer (never blocked by modals or background tabs)'),
+      cols: z
+        .number()
+        .int()
+        .min(40)
+        .max(300)
+        .optional()
+        .describe('Temporarily render/reflow at this logical column width for this capture, then restore')
     }
   },
   {
@@ -213,20 +309,52 @@ export const TOOLS: readonly ToolDef[] = [
   },
   {
     name: 'sftp_upload',
-    description: 'Upload a local file to a remote path. Files over 512MB are rejected.',
+    description:
+      'Upload a local file, a directory recursively (recursive=true), or a batch list (items=[{localPath, remotePath}]) to the remote host. Missing remote parent directories are created automatically in recursive/batch mode. Single files over 512MB are rejected.',
     input: {
       connection: connId,
-      localPath: z.string().describe('Absolute local path'),
-      remotePath: z.string().describe('Remote path')
+      localPath: z.string().optional().describe('Absolute local file or directory path (omit when using items)'),
+      remotePath: z.string().optional().describe('Remote target file or directory path (omit when using items)'),
+      recursive: z
+        .boolean()
+        .optional()
+        .describe('When true, recursively uploads a local directory and creates remote subdirectories automatically'),
+      items: z
+        .array(
+          z.object({
+            localPath: z.string().describe('Absolute local file path'),
+            remotePath: z.string().describe('Remote target file path')
+          })
+        )
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('Batch upload queue: upload multiple files in a single call')
     }
   },
   {
     name: 'sftp_download',
-    description: 'Download a remote file to a local absolute path. Files over 512MB are rejected; keep multi-GB files on the remote machine.',
+    description:
+      'Download a remote file, a remote directory recursively (recursive=true), or a batch list (items=[{remotePath, localPath}]) to local absolute paths. Missing local parent directories are created automatically in recursive/batch mode. Files over 512MB are rejected.',
     input: {
       connection: connId,
-      remotePath: z.string().describe('Remote path'),
-      localPath: z.string().describe('Absolute local path')
+      remotePath: z.string().optional().describe('Remote file or directory path (omit when using items)'),
+      localPath: z.string().optional().describe('Absolute local file or directory path (omit when using items)'),
+      recursive: z
+        .boolean()
+        .optional()
+        .describe('When true, recursively downloads a remote directory into localPath'),
+      items: z
+        .array(
+          z.object({
+            remotePath: z.string().describe('Remote file path'),
+            localPath: z.string().describe('Absolute local target file path')
+          })
+        )
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('Batch download queue: download multiple files in a single call')
     }
   },
   {

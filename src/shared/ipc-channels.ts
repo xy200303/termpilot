@@ -28,6 +28,8 @@ export const IPC = {
   termLabel: 'term:label',
   /** main → renderer，助手改了终端备注 */
   termMeta: 'term:meta',
+  /** main → renderer，助手锁定或恢复终端逻辑列宽（0 表示恢复自适应） */
+  termCols: 'term:cols',
   /** main → renderer 事件 */
   termData: 'term:data',
   termStatus: 'term:status',

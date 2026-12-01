@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { t as mt } from '../i18n'
 import { basename, dirname, isAbsolute, join, posix } from 'node:path'
 import { app, dialog, type WebContents } from 'electron'
@@ -7,6 +7,18 @@ import { IPC } from '../../shared/ipc-channels'
 import type { RemoteFile, SftpInstallEvent, SftpMode } from '../../shared/types'
 import type { StorageService } from './StorageService'
 import type { SshHold, SshPool } from './SshPool'
+
+export interface SftpTransferItem {
+  localPath: string
+  remotePath: string
+}
+
+export interface SftpBatchResult {
+  count: number
+  bytes: number
+  files: Array<{ localPath: string; remotePath: string; bytes: number }>
+  skipped: Array<{ path: string; reason: string }>
+}
 
 interface LiveConn {
   client: Client
@@ -73,6 +85,175 @@ export class SftpService {
         await call((cb) => sftp.fastGet(target, localPath, XFER, cb))
       })
     )
+  }
+
+  /** 批量上传文件队列；自动创建缺失的远端父目录，单文件仍受 512MB 上限保护。 */
+  async putMany(sessionId: string, items: SftpTransferItem[]): Promise<SftpBatchResult> {
+    for (const item of items) {
+      assertLocal(item.localPath)
+      if (!existsSync(item.localPath)) throw new Error(`${mt('sftp.local_file_missing')}: ${item.localPath}`)
+    }
+    return this.run(sessionId, (sftp) => this.putQueue(sftp, items, []))
+  }
+
+  /** 递归上传本地目录（或单文件）到远端目录。跳过符号链接和超限文件并在 skipped 里报告。 */
+  async putRecursive(sessionId: string, localPath: string, remotePath: string): Promise<SftpBatchResult> {
+    assertLocal(localPath)
+    if (!existsSync(localPath)) throw new Error(mt('sftp.local_file_missing'))
+    const st = lstatSync(localPath)
+    if (st.isFile()) {
+      refuseHuge(st.size)
+      await this.run(sessionId, async (sftp) => {
+        await ensureRemoteDir(sftp, posix.dirname(remotePath))
+        await using(sftp, remotePath, (target) => call((cb) => sftp.fastPut(localPath, target, XFER, cb)))
+      })
+      return { count: 1, bytes: st.size, files: [{ localPath, remotePath, bytes: st.size }], skipped: [] }
+    }
+    if (!st.isDirectory()) throw new Error(mt('sftp.local_file_missing'))
+
+    const queue: SftpTransferItem[] = []
+    const dirs = new Set<string>([remotePath])
+    const skipped: Array<{ path: string; reason: string }> = []
+    const walk = (localDir: string, remoteDir: string, depth: number): void => {
+      if (depth > 32) {
+        skipped.push({ path: localDir, reason: mt('sftp.too_deep') })
+        return
+      }
+      for (const entry of readdirSync(localDir, { withFileTypes: true })) {
+        const nextLocal = join(localDir, entry.name)
+        const nextRemote = posix.join(remoteDir, entry.name)
+        if (entry.isSymbolicLink()) {
+          skipped.push({ path: nextLocal, reason: 'symlink skipped' })
+          continue
+        }
+        if (entry.isDirectory()) {
+          dirs.add(nextRemote)
+          walk(nextLocal, nextRemote, depth + 1)
+          continue
+        }
+        if (entry.isFile()) {
+          const size = statSync(nextLocal).size
+          if (size > MAX_TRANSFER_BYTES) {
+            skipped.push({ path: nextLocal, reason: mt('sftp.too_large', { size: formatBytes(size) }) })
+            continue
+          }
+          queue.push({ localPath: nextLocal, remotePath: nextRemote })
+        }
+      }
+    }
+    walk(localPath, remotePath, 0)
+
+    return this.run(sessionId, async (sftp) => {
+      for (const dir of dirs) await ensureRemoteDir(sftp, dir)
+      return this.putQueue(sftp, queue, skipped)
+    })
+  }
+
+  /** 批量下载远端文件队列；自动创建缺失的本地父目录。 */
+  async getMany(sessionId: string, items: SftpTransferItem[]): Promise<SftpBatchResult> {
+    for (const item of items) assertLocal(item.localPath)
+    return this.run(sessionId, (sftp) => this.getQueue(sftp, items, []))
+  }
+
+  /** 递归下载远端目录（或单文件）到本地路径。跳过符号链接和超限文件并在 skipped 里报告。 */
+  async getRecursive(sessionId: string, remotePath: string, localPath: string): Promise<SftpBatchResult> {
+    assertLocal(localPath)
+    return this.run(sessionId, async (sftp) => {
+      const targetRoot = await using(sftp, remotePath, async (target) => {
+        const st = await statRemote(sftp, target)
+        return { target, isDir: (st.mode & 0o170000) === 0o040000, size: st.size }
+      })
+      if (!targetRoot.isDir) {
+        refuseHuge(targetRoot.size)
+        mkdirSync(dirname(localPath), { recursive: true })
+        await call((cb) => sftp.fastGet(targetRoot.target, localPath, XFER, cb))
+        return {
+          count: 1,
+          bytes: targetRoot.size,
+          files: [{ localPath, remotePath: targetRoot.target, bytes: targetRoot.size }],
+          skipped: []
+        }
+      }
+
+      const queue: SftpTransferItem[] = []
+      const skipped: Array<{ path: string; reason: string }> = []
+      mkdirSync(localPath, { recursive: true })
+      const walk = async (rDir: string, lDir: string, depth: number): Promise<void> => {
+        if (depth > 32) {
+          skipped.push({ path: rDir, reason: mt('sftp.too_deep') })
+          return
+        }
+        const entries = await readdir(sftp, rDir)
+        for (const entry of entries) {
+          const nextLocal = join(lDir, entry.name)
+          if (entry.kind === 'link') {
+            skipped.push({ path: entry.path, reason: 'symlink skipped' })
+            continue
+          }
+          if (entry.kind === 'dir') {
+            mkdirSync(nextLocal, { recursive: true })
+            await walk(entry.path, nextLocal, depth + 1)
+            continue
+          }
+          if (entry.size > MAX_TRANSFER_BYTES) {
+            skipped.push({ path: entry.path, reason: mt('sftp.too_large', { size: formatBytes(entry.size) }) })
+            continue
+          }
+          queue.push({ localPath: nextLocal, remotePath: entry.path })
+        }
+      }
+      await walk(targetRoot.target, localPath, 0)
+      return this.getQueue(sftp, queue, skipped)
+    })
+  }
+
+  private async putQueue(
+    sftp: SFTPWrapper,
+    queue: SftpTransferItem[],
+    skipped: Array<{ path: string; reason: string }>
+  ): Promise<SftpBatchResult> {
+    const files: Array<{ localPath: string; remotePath: string; bytes: number }> = []
+    let bytes = 0
+    const createdDirs = new Set<string>()
+    await runPool(queue, BATCH_CONCURRENCY, async (item) => {
+      const size = statSync(item.localPath).size
+      if (size > MAX_TRANSFER_BYTES) {
+        skipped.push({ path: item.localPath, reason: mt('sftp.too_large', { size: formatBytes(size) }) })
+        return
+      }
+      const parent = posix.dirname(item.remotePath)
+      if (parent && parent !== '.' && parent !== '/' && !createdDirs.has(parent)) {
+        createdDirs.add(parent)
+        await ensureRemoteDir(sftp, parent)
+      }
+      await using(sftp, item.remotePath, (target) => call((cb) => sftp.fastPut(item.localPath, target, XFER, cb)))
+      bytes += size
+      files.push({ localPath: item.localPath, remotePath: item.remotePath, bytes: size })
+    })
+    return { count: files.length, bytes, files, skipped }
+  }
+
+  private async getQueue(
+    sftp: SFTPWrapper,
+    queue: SftpTransferItem[],
+    skipped: Array<{ path: string; reason: string }>
+  ): Promise<SftpBatchResult> {
+    const files: Array<{ localPath: string; remotePath: string; bytes: number }> = []
+    let bytes = 0
+    await runPool(queue, BATCH_CONCURRENCY, async (item) => {
+      await using(sftp, item.remotePath, async (target) => {
+        const size = await statSize(sftp, target)
+        if (size > MAX_TRANSFER_BYTES) {
+          skipped.push({ path: target, reason: mt('sftp.too_large', { size: formatBytes(size) }) })
+          return
+        }
+        mkdirSync(dirname(item.localPath), { recursive: true })
+        await call((cb) => sftp.fastGet(target, item.localPath, XFER, cb))
+        bytes += size
+        files.push({ localPath: item.localPath, remotePath: target, bytes: size })
+      })
+    })
+    return { count: files.length, bytes, files, skipped }
   }
 
   async rename(sessionId: string, from: string, to: string): Promise<void> {
@@ -542,8 +723,57 @@ function call(run: (cb: (err: Error | undefined | null) => void) => void): Promi
 
 /** ssh2 默认 64 路并行。跳板上窗口一满，传输停住，保活会把连接掐掉。 */
 const XFER = { concurrency: 4, chunkSize: 128 * 1024 }
+/** 批量目录传输时同时并发的文件数，避免跳板通道拥塞。 */
+const BATCH_CONCURRENCY = 2
 /** 几个 GB 的文件不走 SFTP。源码和普通文件停在 512MB 以内。 */
 const MAX_TRANSFER_BYTES = 512 * 1024 * 1024
+
+function formatBytes(bytes: number): string {
+  const gb = bytes / (1024 * 1024 * 1024)
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.ceil(bytes / (1024 * 1024))} MB`
+}
+
+async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return
+  let idx = 0
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const current = items[idx++]!
+      await worker(current)
+    }
+  })
+  await Promise.all(runners)
+}
+
+function statRemote(sftp: SFTPWrapper, path: string): Promise<{ mode: number; size: number }> {
+  return new Promise((resolve, reject) => {
+    sftp.stat(path, (err, stats) => {
+      if (err) reject(err)
+      else resolve({ mode: stats.mode ?? 0, size: stats.size ?? 0 })
+    })
+  })
+}
+
+async function ensureRemoteDir(sftp: SFTPWrapper, dirPath: string): Promise<void> {
+  const clean = dirPath.replace(/\/+$/, '')
+  if (!clean || clean === '.' || clean === '/') return
+  const parts = clean.split('/').filter(Boolean)
+  let current = clean.startsWith('/') ? '' : '.'
+  for (const part of parts) {
+    current = current === '' ? `/${part}` : current === '.' ? part : `${current}/${part}`
+    try {
+      await using(sftp, current, (target) => call((cb) => sftp.mkdir(target, cb)))
+    } catch (error) {
+      const code = codeOf(error)
+      // SFTP FAILURE(4) 通常表示目录已存在；用 stat 确认是否已是目录
+      if (code === 4) {
+        const st = await using(sftp, current, (target) => statRemote(sftp, target)).catch(() => null)
+        if (st && (st.mode & 0o170000) === 0o040000) continue
+      }
+      throw error
+    }
+  }
+}
 const MAX_EDIT_BYTES = 1_500_000
 const CHUNK = 32 * 1024
 const loginDirs = new WeakMap<SFTPWrapper, Promise<string>>()

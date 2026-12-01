@@ -37,85 +37,99 @@ export async function captureTerminalView(opts: {
   endLine?: number
   /** 只保存裁到这个行范围的图 */
   cropOnly?: boolean
+  /** 显式覆盖设置里的「合成截图」开关；不传则严格遵循设置。 */
+  compose?: boolean
+  /** 截图时使用的逻辑列宽（仅当显式传入时临时调整，截完恢复）。 */
+  cols?: number
 }): Promise<CaptureDone> {
   const state = useAppStore.getState()
   if (!state.tabs.some((tab) => tab.id === opts.termId)) {
     throw new Error(tr('capture.terminal_not_found_connect_first'))
   }
-  if (state.activeTabId !== opts.termId) state.setActiveTab(opts.termId)
-  await waitVisible(opts.termId)
-
-  if (opts.mode === 'viewport') {
-    if (composeOn()) {
-      const info = terminalPool.pageInfo(opts.termId)
-      if (!info) throw new Error(tr('capture.terminal_is_not_on_screen'))
-      const start = info.viewportY
-      const end = Math.min(info.length, start + Math.max(1, info.rows))
-      if (end <= start) throw new Error(tr('capture.nothing_to_capture'))
-      const done = await captureReplay(opts.termId, start, end, info.length, start, end)
-      const last = end - 1
-      return { paths: done.paths, note: tr('capture.current_screen_is_lines_from_to', { from: start, to: Math.max(start, last) }) }
-    }
-    const shot = await grab(opts.termId)
-    const paths = await window.api.capture.save([shot.png])
-    const last = shot.viewportY + shot.rows - 1
-    return { paths, note: tr('capture.current_screen_is_lines_from_to', { from: shot.viewportY, to: Math.max(shot.viewportY, last) }) }
-  }
-
-  const info = terminalPool.pageInfo(opts.termId)
-  if (!info) throw new Error(tr('capture.terminal_is_not_on_screen'))
-  const rows = Math.max(1, info.rows)
-  const total = info.length
-  const wantStart = opts.startLine ?? 0
-  let wantEnd = opts.endLine ?? total
-  let start = wantStart
-  let end = wantEnd
-  if (opts.cropOnly) {
-    if (start >= total) throw new Error(tr('capture.line_number_beyond_the_buffer_total_lines_in_tot', { total }))
-    end = Math.min(end, total)
-    wantEnd = end
-    if (end <= start) throw new Error(tr('capture.no_lines_in_that_range'))
-  } else if (end <= start) {
-    end = start + rows
-    wantEnd = end
-  }
-  const maxRows = rows * MAX_PAGES
-  const explicit = opts.startLine !== undefined || opts.endLine !== undefined
-  if (!explicit && end - start > maxRows) start = end - maxRows
-  const capped = Math.min(end, start + maxRows)
-  if (composeOn()) return captureReplay(opts.termId, start, capped, total, wantStart, wantEnd)
-  const saved = info.viewportY
-  const shots: PageShot[] = []
-  const deadline = performance.now() + CAPTURE_BUDGET_MS
-  let covered = start
+  const useCompose = opts.compose ?? composeOn()
+  const prevCols =
+    opts.cols && opts.cols > 0 ? terminalPool.applyTempCols(opts.termId, opts.cols) : null
   try {
-    const pageCap = end - start <= rows ? 1 : MAX_PAGES
-    while (covered < capped && shots.length < pageCap) {
-      if (shots.length > 0 && performance.now() >= deadline) break
-      await scrollSettled(opts.termId, covered)
-      const shot = await grab(opts.termId)
-      const visibleEnd = shot.viewportY + shot.rows
-      if (visibleEnd <= covered) break
-      const skipRows = Math.max(0, covered - shot.viewportY)
-      const keepRows = Math.min(visibleEnd, capped) - covered
-      if (keepRows <= 0) break
-      shots.push({ png: shot.png, skipRows, keepRows, rows: shot.rows })
-      covered += keepRows
+    if (prevCols) await new Promise((resolve) => requestAnimationFrame(resolve))
+    if (!useCompose) {
+      if (state.activeTabId !== opts.termId) state.setActiveTab(opts.termId)
+      await waitVisible(opts.termId)
     }
-  } finally {
-    terminalPool.scrollTo(opts.termId, saved)
-  }
-  if (shots.length === 0) throw new Error(tr('capture.nothing_to_capture'))
 
-  const longPaths = await window.api.capture.save(await stitch(shots))
-  const rangeNote = bufferNote(total, start, covered, wantStart, wantEnd)
-  if (opts.cropOnly) return { paths: longPaths, note: rangeNote }
-  const framePaths = await window.api.capture.save(shots.map((shot) => shot.png))
-  if (shots.length === 1 && shots[0]?.skipRows === 0 && shots[0].keepRows === shots[0].rows) {
-    return { paths: framePaths, note: rangeNote }
+    if (opts.mode === 'viewport') {
+      if (useCompose) {
+        const info = terminalPool.pageInfo(opts.termId)
+        if (!info) throw new Error(tr('capture.terminal_is_not_on_screen'))
+        const start = info.viewportY
+        const end = Math.min(info.length, start + Math.max(1, info.rows))
+        if (end <= start) throw new Error(tr('capture.nothing_to_capture'))
+        const done = await captureReplay(opts.termId, start, end, info.length, start, end)
+        const last = end - 1
+        return { paths: done.paths, note: tr('capture.current_screen_is_lines_from_to', { from: start, to: Math.max(start, last) }) }
+      }
+      const shot = await grab(opts.termId)
+      const paths = await window.api.capture.save([shot.png])
+      const last = shot.viewportY + shot.rows - 1
+      return { paths, note: tr('capture.current_screen_is_lines_from_to', { from: shot.viewportY, to: Math.max(shot.viewportY, last) }) }
+    }
+
+    const info = terminalPool.pageInfo(opts.termId)
+    if (!info) throw new Error(tr('capture.terminal_is_not_on_screen'))
+    const rows = Math.max(1, info.rows)
+    const total = info.length
+    const wantStart = opts.startLine ?? 0
+    let wantEnd = opts.endLine ?? total
+    let start = wantStart
+    let end = wantEnd
+    if (opts.cropOnly) {
+      if (start >= total) throw new Error(tr('capture.line_number_beyond_the_buffer_total_lines_in_tot', { total }))
+      end = Math.min(end, total)
+      wantEnd = end
+      if (end <= start) throw new Error(tr('capture.no_lines_in_that_range'))
+    } else if (end <= start) {
+      end = start + rows
+      wantEnd = end
+    }
+    const maxRows = rows * MAX_PAGES
+    const explicit = opts.startLine !== undefined || opts.endLine !== undefined
+    if (!explicit && end - start > maxRows) start = end - maxRows
+    const capped = Math.min(end, start + maxRows)
+    if (useCompose) return await captureReplay(opts.termId, start, capped, total, wantStart, wantEnd)
+    const saved = info.viewportY
+    const shots: PageShot[] = []
+    const deadline = performance.now() + CAPTURE_BUDGET_MS
+    let covered = start
+    try {
+      const pageCap = end - start <= rows ? 1 : MAX_PAGES
+      while (covered < capped && shots.length < pageCap) {
+        if (shots.length > 0 && performance.now() >= deadline) break
+        await scrollSettled(opts.termId, covered)
+        const shot = await grab(opts.termId)
+        const visibleEnd = shot.viewportY + shot.rows
+        if (visibleEnd <= covered) break
+        const skipRows = Math.max(0, covered - shot.viewportY)
+        const keepRows = Math.min(visibleEnd, capped) - covered
+        if (keepRows <= 0) break
+        shots.push({ png: shot.png, skipRows, keepRows, rows: shot.rows })
+        covered += keepRows
+      }
+    } finally {
+      terminalPool.scrollTo(opts.termId, saved)
+    }
+    if (shots.length === 0) throw new Error(tr('capture.nothing_to_capture'))
+
+    const longPaths = await window.api.capture.save(await stitch(shots))
+    const rangeNote = bufferNote(total, start, covered, wantStart, wantEnd)
+    if (opts.cropOnly) return { paths: longPaths, note: rangeNote }
+    const framePaths = await window.api.capture.save(shots.map((shot) => shot.png))
+    if (shots.length === 1 && shots[0]?.skipRows === 0 && shots[0].keepRows === shots[0].rows) {
+      return { paths: framePaths, note: rangeNote }
+    }
+    const note = tr('capture.frames_screenshots_are_live_captures_long_are_st', { frames: framePaths.length, long: longPaths.length, range: rangeNote })
+    return { paths: [...framePaths, ...longPaths], note }
+  } finally {
+    if (prevCols) prevCols()
   }
-  const note = tr('capture.frames_screenshots_are_live_captures_long_are_st', { frames: framePaths.length, long: longPaths.length, range: rangeNote })
-  return { paths: [...framePaths, ...longPaths], note }
 }
 
 const COMPOSE_FAILED = tr('capture.compositing_produced_no_image_turn_off_compose_i')
@@ -136,14 +150,32 @@ async function captureReplay(
   return deliverReplay(drawn.pngs, total, start, drawn.covered, wantStart, wantEnd)
 }
 
+function fallbackCellMetrics(look: TermLook): { cellWidth: number; cellHeight: number } {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  let width = look.fontSize * 0.6
+  if (ctx) {
+    ctx.font = `${look.fontSize}px ${look.fontFamily}`
+    const measured = ctx.measureText('M').width
+    if (measured > 1) width = measured
+  }
+  return {
+    cellWidth: Math.max(4, width),
+    cellHeight: Math.max(8, Math.ceil(look.fontSize * (look.lineHeight || 1.2)))
+  }
+}
+
 async function replayCanvases(
   termId: string,
   start: number,
   capped: number
 ): Promise<{ pngs: Uint8Array[]; covered: number }> {
   const look = terminalPool.look(termId)
+  if (!look) throw new Error(tr('capture.terminal_is_not_on_screen'))
   const rect = terminalPool.screenRect(termId)
-  if (!look || !rect) throw new Error(tr('capture.terminal_is_not_on_screen'))
+  const fallback = rect ? null : fallbackCellMetrics(look)
+  const cellWidth = rect ? rect.width / look.cols : fallback!.cellWidth
+  const cellHeight = rect ? rect.height / look.rows : fallback!.cellHeight
   const pageRows = Math.max(1, look.rows)
   const deadline = performance.now() + CAPTURE_BUDGET_MS
   const pngs: Uint8Array[] = []
@@ -151,9 +183,7 @@ async function replayCanvases(
   while (covered < capped && pngs.length < MAX_PAGES) {
     if (pngs.length > 0 && performance.now() >= deadline) break
     const chunkEnd = Math.min(capped, covered + pageRows)
-    pngs.push(
-      await paintRange(look, termId, covered, chunkEnd, rect.width / look.cols, rect.height / look.rows)
-    )
+    pngs.push(await paintRange(look, termId, covered, chunkEnd, cellWidth, cellHeight))
     covered = chunkEnd
   }
   if (pngs.length === 0) throw new Error(tr('capture.nothing_to_capture'))

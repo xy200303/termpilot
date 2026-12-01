@@ -48,6 +48,8 @@ class TerminalPool {
   private webglRetries = new Map<string, number>()
   /** 每个终端保留的历史行数，跟随外观设置 */
   private scrollback = 10000
+  /** 锁定的逻辑列宽（由 term_update/term_pty 设置），fit 时保持列数不被窗口压窄 */
+  private lockedCols = new Map<string, number>()
   /** 全局只注册一次主进程数据监听，避免多终端下每个分片跨桥分发 N 次 */
   private dataSubscribed = false
 
@@ -182,9 +184,61 @@ class TerminalPool {
     const e = this.entries.get(termId)
     if (!e || !e.host.parentElement) return
     try {
+      const locked = this.lockedCols.get(termId)
+      if (locked) {
+        const proposed = e.fit.proposeDimensions()
+        const rows = Math.max(4, proposed?.rows ?? e.term.rows)
+        if (e.term.cols !== locked || e.term.rows !== rows) e.term.resize(locked, rows)
+        return
+      }
       e.fit.fit()
     } catch {
       /* 容器不可见（0 尺寸）时 fit 会抛错，忽略 */
+    }
+  }
+
+  /** 锁定逻辑列宽（40–300）；传 0 解锁并恢复随窗口自适应。 */
+  setLockedCols(termId: string, cols: number): void {
+    const e = this.entries.get(termId)
+    if (cols <= 0) {
+      this.lockedCols.delete(termId)
+      if (e) {
+        e.host.style.overflow = 'clip'
+        this.fit(termId)
+      }
+      return
+    }
+    const clamped = Math.max(40, Math.min(300, Math.round(cols)))
+    this.lockedCols.set(termId, clamped)
+    if (!e) return
+    e.host.style.overflowX = 'auto'
+    e.host.style.overflowY = 'clip'
+    const proposed = e.host.parentElement ? e.fit.proposeDimensions() : undefined
+    const rows = Math.max(4, proposed?.rows ?? e.term.rows)
+    e.term.resize(clamped, rows)
+  }
+
+  /** 为单次截图临时调整列宽，返回恢复函数。 */
+  applyTempCols(termId: string, cols: number): (() => void) | null {
+    const e = this.entries.get(termId)
+    if (!e) return null
+    const clamped = Math.max(40, Math.min(300, Math.round(cols)))
+    const prevLocked = this.lockedCols.get(termId)
+    const prevCols = e.term.cols
+    const prevRows = e.term.rows
+    if (prevCols === clamped) return null
+    e.term.resize(clamped, prevRows)
+    return () => {
+      const cur = this.entries.get(termId)
+      if (!cur) return
+      if (prevLocked) {
+        this.lockedCols.set(termId, prevLocked)
+        cur.term.resize(prevLocked, cur.term.rows)
+      } else {
+        this.lockedCols.delete(termId)
+        if (cur.host.parentElement) this.fit(termId)
+        else cur.term.resize(prevCols, cur.term.rows)
+      }
     }
   }
 
@@ -327,6 +381,7 @@ class TerminalPool {
     if (!e) return
     this.savers.get(termId)?.()
     this.savers.delete(termId)
+    this.lockedCols.delete(termId)
     this.releaseWebgl(termId)
     this.webglRetries.delete(termId)
     e.term.dispose()

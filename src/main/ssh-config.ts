@@ -117,6 +117,13 @@ export function dialSsh(
       keepaliveInterval: 15000,
       keepaliveCountMax: 4
     }
+    if (!hop.password && session.authType === 'key') {
+      const keyPath = resolveKeyPath(session)
+      if (keyPath) {
+        cfg.privateKey = readFileSync(keyPath)
+        if (secret) cfg.passphrase = secret
+      }
+    }
     applyDialOptions(cfg, options)
     if (sock) cfg.sock = sock
     connectClient(jump, cfg, hopFail)

@@ -72,6 +72,10 @@ type SessionPatch = {
   jumpPort?: number
   jumpUsername?: string
   jumpSecret?: string
+  jumpConnection?: string
+  reuseTargetSecret?: boolean
+  clearJump?: boolean
+  extraJumps?: Array<{ host: string; port: number; username: string }>
   listenPort?: number
   sftpMode?: SftpMode
   desktopOptions?: DesktopOptions
@@ -390,22 +394,63 @@ export class McpService {
         return JSON.stringify(this.listOpenTerms(), null, 2)
       case 'term_update': {
         const termId = this.requireTerm(need(raw, 'termId'))
-        const remark = textArg(raw, 'remark')
-        this.terminal.setLabel(termId, { remark })
+        const hasRemark = raw.remark !== undefined
+        const cols = intArg(raw, 'cols')
+        if (hasRemark) {
+          this.terminal.setLabel(termId, { remark: typeof raw.remark === 'string' ? raw.remark : '' })
+        }
+        if (cols !== undefined) {
+          this.send(IPC.termCols, { termId, cols })
+        }
+        if (cols !== undefined && !hasRemark) {
+          return cols > 0 ? `Locked terminal ${termId} width to ${Math.max(40, Math.min(300, cols))} columns.` : `Restored terminal ${termId} width to auto-fit.`
+        }
         return mt('mcp.note_written')
       }
       case 'term_reconnect':
         return this.reconnectTerm(need(raw, 'termId'))
       case 'term_exec': {
+        const jobAction = textArg(raw, 'jobAction')
+        const jobId = textArg(raw, 'jobId')
+        if (jobAction === 'list') {
+          const connKey = textArg(raw, 'connection')
+          const found = connKey ? this.findSession(connKey) : null
+          const sessions = this.storage.list()
+          const list = this.exec2.listJobs(found?.id).map((item) => ({
+            ...item,
+            connection: sessions.find((s) => s.id === item.sessionId)?.publicId ?? null
+          }))
+          return JSON.stringify(list, null, 2)
+        }
+        if (jobId) {
+          if (jobAction === 'kill') {
+            return JSON.stringify(this.exec2.killJob(jobId))
+          }
+          const polled = await this.exec2.pollJob(jobId, {
+            waitMs: (intArg(raw, 'wait') ?? 0) * 1000,
+            maxBytes: intArg(raw, 'maxBytes') ?? 50_000,
+            full: boolArg(raw, 'full')
+          })
+          return JSON.stringify(polled)
+        }
         const found = this.requireCapability(need(raw, 'connection'), 'exec')
         const command = need(raw, 'command')
         await this.guard(command)
+        if (boolArg(raw, 'background')) {
+          const started = await this.exec2.startBackground(found.id, {
+            command,
+            session: textArg(raw, 'session'),
+            prelude: textArg(raw, 'prelude')
+          })
+          return JSON.stringify(started)
+        }
         const run = await this.exec2.exec(found.id, {
           command,
           session: textArg(raw, 'session'),
           prelude: textArg(raw, 'prelude'),
           timeoutMs: (intArg(raw, 'timeout') ?? 20) * 1000,
-          maxBytes: intArg(raw, 'maxBytes') ?? 50_000
+          maxBytes: intArg(raw, 'maxBytes') ?? 50_000,
+          promoteOnTimeout: boolArg(raw, 'promoteOnTimeout')
         })
         return JSON.stringify(run)
       }
@@ -414,6 +459,11 @@ export class McpService {
         let command = need(raw, 'command')
         if (!command.endsWith('\n')) command += '\n'
         await this.guard(command)
+        const cols = intArg(raw, 'cols')
+        if (cols !== undefined) {
+          this.send(IPC.termCols, { termId, cols })
+          await wait(120)
+        }
         const run = await this.terminal.execCommand(termId, command, (intArg(raw, 'timeout') ?? 20) * 1000)
         const output = clipCommand(agentText(run.output))
         if (run.finished && run.exitCode !== null) return `${output}\n\nexit code: ${run.exitCode}`
@@ -437,10 +487,12 @@ export class McpService {
         const scope = textArg(raw, 'scope') ?? 'viewport'
         if (scope !== 'viewport' && scope !== 'buffer') throw new Error(mt('mcp.err_scope'))
         const termId = this.requireTerm(shot.termId)
-        if (shot.ranged) return this.capture(termId, 'scrollback', shot.startLine, shot.endLine, true)
+        const compose = boolArg(raw, 'compose')
+        const cols = intArg(raw, 'cols')
+        if (shot.ranged) return this.capture(termId, 'scrollback', shot.startLine, shot.endLine, true, compose, cols)
         return scope === 'buffer'
-          ? this.capture(termId, 'scrollback', undefined, undefined, false)
-          : this.capture(termId, 'viewport')
+          ? this.capture(termId, 'scrollback', undefined, undefined, false, compose, cols)
+          : this.capture(termId, 'viewport', undefined, undefined, false, compose, cols)
       }
       case 'serial_list':
         return JSON.stringify(await listSerialPorts(), null, 2)
@@ -457,16 +509,37 @@ export class McpService {
         return mt('mcp.created', { path })
       }
       case 'sftp_upload': {
-        const remotePath = need(raw, 'remotePath')
         const found = this.requireCapability(need(raw, 'connection'), 'sftp')
+        const items = sftpItems(raw)
+        if (items) {
+          for (const item of items) await this.guardPath(item.remotePath)
+          const res = await this.sftp.putMany(found.id, items)
+          return JSON.stringify(res, null, 2)
+        }
+        const remotePath = need(raw, 'remotePath')
+        const localPath = need(raw, 'localPath')
         await this.guardPath(remotePath)
-        await this.sftp.put(found.id, need(raw, 'localPath'), remotePath)
+        if (boolArg(raw, 'recursive')) {
+          const res = await this.sftp.putRecursive(found.id, localPath, remotePath)
+          return JSON.stringify(res, null, 2)
+        }
+        await this.sftp.put(found.id, localPath, remotePath)
         return mt('mcp.uploaded', { path: remotePath })
       }
       case 'sftp_download': {
-        const localPath = need(raw, 'localPath')
         const found = this.requireCapability(need(raw, 'connection'), 'sftp')
-        await this.sftp.get(found.id, need(raw, 'remotePath'), localPath)
+        const items = sftpItems(raw)
+        if (items) {
+          const res = await this.sftp.getMany(found.id, items)
+          return JSON.stringify(res, null, 2)
+        }
+        const localPath = need(raw, 'localPath')
+        const remotePath = need(raw, 'remotePath')
+        if (boolArg(raw, 'recursive')) {
+          const res = await this.sftp.getRecursive(found.id, remotePath, localPath)
+          return JSON.stringify(res, null, 2)
+        }
+        await this.sftp.get(found.id, remotePath, localPath)
         return mt('mcp.downloaded', { path: localPath })
       }
       case 'sftp_rename': {
@@ -792,6 +865,14 @@ export class McpService {
       patch.authType !== undefined ||
       patch.keyPath !== undefined ||
       patch.secret !== undefined ||
+      patch.jumpHost !== undefined ||
+      patch.jumpPort !== undefined ||
+      patch.jumpUsername !== undefined ||
+      patch.jumpSecret !== undefined ||
+      patch.jumpConnection !== undefined ||
+      patch.reuseTargetSecret !== undefined ||
+      patch.clearJump ||
+      patch.extraJumps !== undefined ||
       patch.sftpMode !== undefined
     ) {
       this.sftp.close(current.id)
@@ -824,6 +905,56 @@ export class McpService {
           )
         ) as DesktopOptions)
       : undefined
+    let jumpHost = patch.clearJump
+      ? ''
+      : patch.jumpHost !== undefined
+        ? patch.jumpHost.trim()
+        : (current?.jumpHost ?? '')
+    let jumpPort = patch.clearJump ? 22 : (patch.jumpPort ?? current?.jumpPort ?? 22)
+    let jumpUsername = patch.clearJump
+      ? ''
+      : patch.jumpUsername !== undefined
+        ? patch.jumpUsername.trim()
+        : (current?.jumpUsername ?? '')
+    let jumpSecret = patch.clearJump ? '' : patch.jumpSecret
+
+    if (patch.jumpConnection) {
+      const jumpSource = this.findSession(patch.jumpConnection)
+      if (jumpSource.protocol !== 'ssh' || jumpSource.mode !== 'forward') {
+        throw new Error(mt('mcp.err_protocol'))
+      }
+      if (!patch.jumpHost) jumpHost = jumpSource.host
+      if (patch.jumpPort === undefined) jumpPort = jumpSource.port
+      if (!patch.jumpUsername) jumpUsername = jumpSource.username
+      if (jumpSecret === undefined) {
+        const savedJumpSecret = this.storage.getSecret(jumpSource.id)
+        if (savedJumpSecret) jumpSecret = savedJumpSecret
+      }
+    }
+
+    const targetUsername = (patch.username ?? current?.username ?? '').trim()
+    if (jumpHost && !jumpUsername) jumpUsername = targetUsername
+    if (patch.reuseTargetSecret && jumpHost && jumpSecret === undefined) {
+      const targetSecret = patch.secret ?? (current ? this.storage.getSecret(current.id) : null)
+      if (targetSecret) jumpSecret = targetSecret
+    }
+
+    let sshOptions = current?.sshOptions
+    if (patch.clearJump && sshOptions?.extraJumps?.length) {
+      const rest = { ...sshOptions }
+      delete rest.extraJumps
+      sshOptions = Object.keys(rest).length > 0 ? rest : undefined
+    } else if (patch.extraJumps !== undefined) {
+      const cleaned = patch.extraJumps
+        .map((hop) => ({
+          host: hop.host.trim(),
+          port: hop.port || 22,
+          username: hop.username.trim() || targetUsername
+        }))
+        .filter((hop) => hop.host.length > 0)
+      sshOptions = { ...(sshOptions ?? {}), extraJumps: cleaned.length > 0 ? cleaned : undefined }
+    }
+
     const input: SessionInput = {
       name: (patch.name ?? current?.name ?? '').trim(),
       group: (patch.group ?? current?.group ?? '').trim(),
@@ -832,7 +963,7 @@ export class McpService {
       mode: protocol === 'ssh' ? (patch.mode ?? current?.mode ?? 'forward') : 'forward',
       host: (patch.host ?? current?.host ?? '').trim(),
       port: patch.port ?? (protocolChanged || current === null ? defaultPort(protocol) : current.port),
-      username: (patch.username ?? current?.username ?? '').trim(),
+      username: targetUsername,
       authType: patch.authType ?? current?.authType ?? 'password',
       keyPath: (patch.keyPath ?? current?.keyPath ?? '').trim() || undefined,
       serialPath: patch.serialPath ?? current?.serialPath,
@@ -845,10 +976,11 @@ export class McpService {
       desktopOptions,
       remark: patch.remark ?? current?.remark,
       secret: patch.secret ? patch.secret : undefined,
-      jumpHost: patch.jumpHost !== undefined ? patch.jumpHost.trim() : (current?.jumpHost ?? ''),
-      jumpPort: patch.jumpPort ?? current?.jumpPort ?? 22,
-      jumpUsername: patch.jumpUsername !== undefined ? patch.jumpUsername.trim() : (current?.jumpUsername ?? ''),
-      jumpSecret: patch.jumpSecret
+      jumpHost,
+      jumpPort,
+      jumpUsername,
+      jumpSecret,
+      sshOptions: patch.clearJump || patch.extraJumps !== undefined ? (sshOptions ?? null) : undefined
     }
     if (!input.name) throw new Error(mt('mcp.err_name_required'))
     if (protocol === 'serial') {
@@ -967,7 +1099,15 @@ export class McpService {
       baudRate: session.baudRate ?? null,
       listenPort: session.listenPort ?? null,
       sftpMode: session.sftpMode ?? 'auto',
-      jump: Boolean(session.jumpHost)
+      jump: Boolean(session.jumpHost),
+      jumpHost: session.jumpHost
+        ? {
+            host: session.jumpHost,
+            port: session.jumpPort ?? 22,
+            username: session.jumpUsername ?? '',
+            hasSecret: session.hasJumpSecret
+          }
+        : null
     }
   }
 
@@ -1023,7 +1163,9 @@ export class McpService {
     mode: 'viewport' | 'scrollback',
     startLine?: number,
     endLine?: number,
-    cropOnly = false
+    cropOnly = false,
+    compose?: boolean,
+    cols?: number
   ): Promise<string> {
     if (startLine !== undefined && endLine !== undefined && endLine < startLine) {
       return Promise.reject(new Error(mt('mcp.err_line_range')))
@@ -1050,7 +1192,9 @@ export class McpService {
         mode,
         startLine,
         endLine: endLine === undefined ? undefined : endLine + 1,
-        cropOnly
+        cropOnly,
+        ...(compose !== undefined ? { compose } : {}),
+        ...(cols !== undefined ? { cols } : {})
       })
     })
   }
@@ -1365,7 +1509,7 @@ function lineShot(raw: Record<string, unknown>): {
 
 function auditDetail(input: Record<string, unknown>): string {
   return Object.entries(input)
-    .filter(([key, value]) => key !== 'secret' && value !== undefined && typeof value !== 'object')
+    .filter(([key, value]) => key !== 'secret' && key !== 'jumpSecret' && value !== undefined && typeof value !== 'object')
     .map(([key, value]) => `${key}=${value}`)
     .join(' ')
     .slice(0, 500)
@@ -1430,6 +1574,31 @@ function sessionPatch(raw: Record<string, unknown>): SessionPatch {
   if (sftpMode && sftpMode !== 'auto' && sftpMode !== 'shared' && sftpMode !== 'fresh') {
     throw new Error(mt('mcp.err_sftp_mode'))
   }
+  const jumpRaw = raw.jump
+  const jumpObj =
+    jumpRaw && typeof jumpRaw === 'object' && !Array.isArray(jumpRaw)
+      ? (jumpRaw as Record<string, unknown>)
+      : undefined
+  const clearJump =
+    jumpRaw === null ||
+    raw.jumpHost === '' ||
+    (jumpObj !== undefined && typeof jumpObj.host === 'string' && jumpObj.host.trim() === '')
+  const jumpHost = jumpObj ? textArg(jumpObj, 'host') : textArg(raw, 'jumpHost')
+  const jumpPort = jumpObj ? intArg(jumpObj, 'port') : intArg(raw, 'jumpPort')
+  const jumpUsername = jumpObj ? textArg(jumpObj, 'username') : textArg(raw, 'jumpUsername')
+  const jumpSecret = jumpObj ? textArg(jumpObj, 'secret') : textArg(raw, 'jumpSecret')
+  const reuseTargetSecret =
+    (jumpObj ? boolArg(jumpObj, 'reuseTargetSecret') : undefined) ?? boolArg(raw, 'reuseTargetSecret')
+  const extraJumps = Array.isArray(raw.extraJumps)
+    ? raw.extraJumps
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+        .map((item) => ({
+          host: textArg(item, 'host') ?? '',
+          port: intArg(item, 'port') ?? 22,
+          username: textArg(item, 'username') ?? ''
+        }))
+    : undefined
+
   return {
     protocol: protocol as SessionPatch['protocol'],
     mode: mode === 'reverse' ? 'reverse' : mode === 'forward' ? 'forward' : undefined,
@@ -1439,6 +1608,14 @@ function sessionPatch(raw: Record<string, unknown>): SessionPatch {
     authType: authType === 'key' ? 'key' : authType === 'password' ? 'password' : undefined,
     keyPath: textArg(raw, 'keyPath'),
     secret: textArg(raw, 'secret'),
+    jumpHost,
+    jumpPort,
+    jumpUsername,
+    jumpSecret,
+    jumpConnection: textArg(raw, 'jumpConnection'),
+    reuseTargetSecret,
+    clearJump,
+    extraJumps,
     serialPath: textArg(raw, 'serialPath'),
     baudRate: intArg(raw, 'baudRate'),
     dataBits: intArg(raw, 'dataBits'),
@@ -1466,6 +1643,19 @@ function sessionPatch(raw: Record<string, unknown>): SessionPatch {
     group: textArg(raw, 'group'),
     remark: textArg(raw, 'remark')
   }
+}
+
+function sftpItems(raw: Record<string, unknown>): Array<{ localPath: string; remotePath: string }> | undefined {
+  if (raw.items === undefined || raw.items === null) return undefined
+  if (!Array.isArray(raw.items) || raw.items.length === 0) throw new Error(mt('mcp.err_params'))
+  return raw.items.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(mt('mcp.err_params'))
+    const row = item as Record<string, unknown>
+    return {
+      localPath: need(row, 'localPath'),
+      remotePath: need(row, 'remotePath')
+    }
+  })
 }
 
 function desktopPerformance(raw: Record<string, unknown>): DesktopOptions['performance'] {

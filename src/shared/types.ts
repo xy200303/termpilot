@@ -310,6 +310,10 @@ export interface CaptureRun {
   endLine?: number
   /** 只要裁好的那一段，不附带整屏原图 */
   cropOnly?: boolean
+  /** 显式覆盖设置里的合成截图开关；未传时遵循设置。 */
+  compose?: boolean
+  /** 截图前临时锁定逻辑列宽（截完恢复），避免宽表格折行。 */
+  cols?: number
 }
 
 export interface TermLinesRun {

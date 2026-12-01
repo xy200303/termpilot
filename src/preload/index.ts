@@ -86,6 +86,13 @@ const api = {
         ipcRenderer.removeListener(IPC.termMeta, listener)
       }
     },
+    onCols: (cb: (e: { termId: string; cols: number }) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, event: { termId: string; cols: number }) => cb(event)
+      ipcRenderer.on(IPC.termCols, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC.termCols, listener)
+      }
+    },
     /** 订阅终端输出，返回取消订阅函数 */
     onData: (cb: (termId: string, data: Uint8Array) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, p: TermDataEvent) => cb(p.termId, p.data)
